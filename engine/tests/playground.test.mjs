@@ -15,9 +15,9 @@ test('browser_runtime has zero node: imports', () => {
 
 test('browser_runtime compiles and executes Vietnamese Kyn source with steps and disassembly', () => {
   const code = `
-hàm cộng(a, b):
-    trả về a + b
-in("KQ:", cộng(20, 22))
+def cộng(a, b):
+    return a + b
+print("KQ:", cộng(20, 22))
 `;
   const compiled = compileKynSource(code, { optimize: true });
   assert.equal(compiled.ok, true);
@@ -33,11 +33,11 @@ test('browser_runtime runs demo_modern_syntax.kyn cleanly', () => {
   const res = runKynSource(demo);
   assert.equal(res.ok, true, res.error || '');
   assert.match(res.stdout, /Kyn/);
-  assert.match(res.stdout, /tăng dần: 3 -> 9/);
+  assert.match(res.stdout, /Hello, Kyn!/);
 });
 
 test('browser_runtime runKynAsWasm compiles and runs Kyn code in WebAssembly', async () => {
-  const res = await runKynAsWasm('hàm nhân(a, b):\n    trả về a * b\nin("WASM:", nhân(6, 7))\n');
+  const res = await runKynAsWasm('def nhân(a, b):\n    return a * b\nprint("WASM:", nhân(6, 7))\n');
   assert.equal(res.ok, true, res.error);
   assert.equal(res.stdout, 'WASM:\n42');
   assert.ok(res.wasmBytes > 0);
@@ -46,11 +46,11 @@ test('browser_runtime runKynAsWasm compiles and runs Kyn code in WebAssembly', a
 test('browser_runtime supports @wasm offload, stats, and execution trace', async () => {
   const code = `
 @wasm
-hàm nhân(a, b):
-    trả về a * b
+def nhân(a, b):
+    return a * b
 
 kết_quả = nhân(100000, 100000)
-in("KQ:", kết_quả)
+print("KQ:", kết_quả)
 `;
   const res = runKynSource(code, { wasmOffload: true, trace: true, traceLimit: 50 });
   assert.equal(res.ok, true, res.error || '');
