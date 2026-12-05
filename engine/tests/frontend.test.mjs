@@ -183,7 +183,7 @@ test('comparison chains evaluate each middle once and skip later operands', () =
   assert.deepEqual(expression('a is not b not in c').operators, ['is not', 'not in']);
 });
 
-test('indented and one-line suites, Vietnamese aliases and printing parse', () => {
+test('indented and one-line suites and printing parse', () => {
   const code = compile(`x = 0
 if True: x = 1; x += 2
 else:
@@ -651,7 +651,7 @@ test('duplicate parameters, invalid argument ordering and malformed blocks are s
   ]) syntaxError(source);
 });
 
-test('unsupported features fail explicitly with Vietnamese diagnostics', () => {
+test('unsupported features fail explicitly with clear diagnostics', () => {
   for (const source of [
     'x = [*xs]', 'x = {**kw}',
     'with manager() as (a, b): pass',

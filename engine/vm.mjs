@@ -106,12 +106,13 @@ export class VirtualMachine {
     return null;
   }
 
-  freeze() {
+  freeze({ includeChunks = false } = {}) {
     const info = this._suspended || { reason: 'manual', value: null, pushResumeValue: false };
     return captureSnapshot(this, {
       reason: info.reason,
       suspendValue: info.value ?? null,
       pushResumeValue: Boolean(info.pushResumeValue),
+      includeChunks: Boolean(includeChunks),
     });
   }
 
@@ -305,7 +306,7 @@ export class VirtualMachine {
     });
   }
 
-  runWithPreemption(chunk, globals = {}) {
+  runWithPreemption(chunk, globals = {}, options = {}) {
     const prevPreempt = this.autoPreempt;
     this.autoPreempt = true;
     try {
@@ -326,7 +327,7 @@ export class VirtualMachine {
         lastVal = this._trampoline(0);
       });
       if (this._suspended) {
-        return { status: 'suspended', reason: this._suspended.reason, snapshot: this.freeze() };
+        return { status: 'suspended', reason: this._suspended.reason, snapshot: this.freeze({ includeChunks: Boolean(options.includeChunks) }) };
       }
       return { status: 'completed', env: moduleEnv, result: lastVal };
     } finally {
@@ -355,7 +356,7 @@ export class VirtualMachine {
         result = this._trampoline(0);
       });
       if (this._suspended) {
-        return { status: 'suspended', reason: this._suspended.reason, snapshot: this.freeze() };
+        return { status: 'suspended', reason: this._suspended.reason, snapshot: this.freeze({ includeChunks: Boolean(options.includeChunks) }) };
       }
       return { status: 'completed', env: rootEnv, result };
     } finally {

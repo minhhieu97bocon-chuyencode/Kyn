@@ -8,15 +8,15 @@ function execute(source) {
   return { env, output };
 }
 
-test('generator supports tao_sinh alias, send, close, throw and typeName', () => {
+test('generator supports yield, send, close, throw and typeName', () => {
   const { output } = execute(`
-def đếm(n):
+def count_up(n):
     i = 0
     while i < n:
         yield i
         i += 1
 
-g = đếm(3)
+g = count_up(3)
 print(type(g).__name__, list(g))
 `);
   assert.equal(output, 'generator [0, 1, 2]\n');

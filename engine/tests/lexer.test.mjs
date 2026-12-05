@@ -5,7 +5,7 @@ import { KynError, formatDiagnostic } from '../diagnostics.mjs';
 
 const significant = source => lex(source).filter(t => !['NEWLINE', 'EOF'].includes(t.type));
 
-test('Vietnamese phrases and Unicode names keep original spans', () => {
+test('Unicode identifiers keep original spans', () => {
   const tokens = lex('def tính(giá):\n    return giá + 1\n', 'demo.kyn');
   assert.deepEqual(tokens.filter(t => t.type === 'KW').map(t => t.value), ['def', 'return']);
   const token = tokens.find(t => t.value === 'return');
@@ -47,9 +47,9 @@ test('rejects malformed indentation, literals and unclosed delimiters', () => {
   }
 });
 
-test('multiword keywords never combine across newline or comments', () => {
-  assert.equal(lex('trả\nvề').some(t => t.value === 'return'), false);
-  assert.equal(lex('trả # comment\nvề').some(t => t.value === 'return'), false);
+test('multiword operators never combine across newline or comments', () => {
+  assert.equal(lex('is\nnot').some(t => t.value === 'is not'), false);
+  assert.equal(lex('not # comment\nin').some(t => t.value === 'not in'), false);
 });
 
 test('diagnostics use code point columns and original source', () => {

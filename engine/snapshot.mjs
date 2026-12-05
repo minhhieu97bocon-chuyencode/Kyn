@@ -146,6 +146,37 @@ function canonicalizeChunk(chunk) {
   };
 }
 
+
+function indexChunkTree(rootChunk) {
+  const chunkToId = new Map();
+  const idToChunk = [];
+  const visit = (val) => {
+    if (!val || typeof val !== 'object') return;
+    if (Array.isArray(val)) {
+      for (const item of val) visit(item);
+      return;
+    }
+    if (Array.isArray(val.instructions)) {
+      if (chunkToId.has(val)) return;
+      const id = idToChunk.length;
+      chunkToId.set(val, id);
+      idToChunk.push(val);
+      for (const inst of val.instructions) {
+        if (inst && inst.arg !== null && inst.arg !== undefined) {
+          visit(inst.arg);
+        }
+      }
+      return;
+    }
+    for (const k of Object.keys(val).sort()) {
+      if (k === 'span') continue;
+      visit(val[k]);
+    }
+  };
+  if (rootChunk) visit(rootChunk);
+  return { chunkToId, idToChunk };
+}
+
 export function computeBytecodeHash(chunk) {
   const canonical = canonicalizeChunk(chunk);
   return sha256Hex(JSON.stringify(canonical));
@@ -160,8 +191,10 @@ export class Snapshot {
     this.reason = payload.reason || 'suspend';
     this.suspendValue = payload.suspendValue ?? null;
     this.pushResumeValue = Boolean(payload.pushResumeValue);
+    this.includeChunks = payload.includeChunks !== undefined ? Boolean(payload.includeChunks) : Array.isArray(payload.chunks);
     this.stats = payload.stats || { steps: 0, memoryBytes: 0, createdAt: new Date().toISOString() };
-    this.chunks = payload.chunks || [];
+    this.chunks = Array.isArray(payload.chunks) ? payload.chunks : null;
+    this.extraChunks = Array.isArray(payload.extraChunks) && payload.extraChunks.length ? payload.extraChunks : null;
     this.arena = payload.arena || [];
     this.frames = payload.frames || [];
     this.exceptions = payload.exceptions || [];
@@ -179,7 +212,7 @@ export class Snapshot {
     if (!(snapshot instanceof Snapshot)) {
       throw new KynError('E_SNAPSHOT', 'Snapshot.serialize requires a Snapshot instance');
     }
-    return JSON.stringify({
+    const out = {
       format: snapshot.format,
       version: snapshot.version,
       bytecodeVersion: snapshot.bytecodeVersion,
@@ -187,12 +220,20 @@ export class Snapshot {
       reason: snapshot.reason,
       suspendValue: snapshot.suspendValue,
       pushResumeValue: snapshot.pushResumeValue,
+      includeChunks: snapshot.includeChunks,
       stats: snapshot.stats,
-      chunks: snapshot.chunks,
       arena: snapshot.arena,
       frames: snapshot.frames,
-      exceptions: snapshot.exceptions,
-    });
+    };
+    if (snapshot.exceptions && snapshot.exceptions.length) {
+      out.exceptions = snapshot.exceptions;
+    }
+    if (snapshot.includeChunks && Array.isArray(snapshot.chunks)) {
+      out.chunks = snapshot.chunks;
+    } else if (Array.isArray(snapshot.extraChunks) && snapshot.extraChunks.length) {
+      out.extraChunks = snapshot.extraChunks;
+    }
+    return JSON.stringify(out);
   }
 
   static deserialize(raw) {
@@ -217,29 +258,50 @@ export class Snapshot {
     if (typeof data.bytecodeHash !== 'string' || !/^[0-9a-f]{64}$/i.test(data.bytecodeHash)) {
       throw new KynError('E_SNAPSHOT', 'Missing or invalid bytecodeHash in .ksnap header');
     }
-    if (!Array.isArray(data.arena) || !Array.isArray(data.frames) || !Array.isArray(data.chunks)) {
-      throw new KynError('E_SNAPSHOT', 'Corrupt .ksnap structure: missing arena/frames/chunks');
+    if (!Array.isArray(data.arena) || !Array.isArray(data.frames)) {
+      throw new KynError('E_SNAPSHOT', 'Corrupt .ksnap structure: missing arena/frames');
+    }
+    if (data.includeChunks === true && !Array.isArray(data.chunks)) {
+      throw new KynError('E_SNAPSHOT', 'Corrupt .ksnap structure: includeChunks=true requires chunks array');
+    }
+    if (data.chunks !== undefined && data.chunks !== null && !Array.isArray(data.chunks)) {
+      throw new KynError('E_SNAPSHOT', 'Corrupt .ksnap structure: invalid chunks field');
     }
     return new Snapshot(data);
   }
 }
 
-export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, pushResumeValue = false } = {}) {
+export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, pushResumeValue = false, includeChunks = false } = {}) {
   if (!vm.frames || !vm.frames.length) {
     throw new KynError('E_SNAPSHOT', 'Cannot freeze VM with an empty frame stack');
   }
 
+  const rootChunk = vm.frames[0]?.chunk || vm.currentChunk;
+  const bytecodeHash = rootChunk ? computeBytecodeHash(rootChunk) : sha256Hex('');
+
   const chunkMap = new Map();
-  const chunks = [];
+  const chunks = includeChunks ? [] : null;
+  const extraChunks = [];
+  const indexed = includeChunks ? null : indexChunkTree(rootChunk);
+  const baseCount = indexed ? indexed.idToChunk.length : 0;
+
   const registerChunk = (chunk) => {
     if (!chunk) return null;
-    if (chunkMap.has(chunk)) return chunkMap.get(chunk);
-    const id = chunks.length;
-    chunkMap.set(chunk, id);
-    // Placeholder so recursive chunk references (if any) won't loop
-    chunks.push(null);
-    chunks[id] = encodePlainData(chunk);
-    return id;
+    if (includeChunks) {
+      if (chunkMap.has(chunk)) return chunkMap.get(chunk);
+      const id = chunks.length;
+      chunkMap.set(chunk, id);
+      chunks.push(null);
+      chunks[id] = encodePlainData(chunk);
+      return id;
+    }
+    if (indexed.chunkToId.has(chunk)) return indexed.chunkToId.get(chunk);
+    if (chunkMap.has(chunk)) return baseCount + chunkMap.get(chunk);
+    const idx = extraChunks.length;
+    chunkMap.set(chunk, idx);
+    extraChunks.push(null);
+    extraChunks[idx] = encodePlainData(chunk);
+    return baseCount + idx;
   };
 
   const arenaMap = new Map();
@@ -456,39 +518,35 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
     return null;
   };
 
-  const rootChunk = vm.frames[0]?.chunk || vm.currentChunk;
-  const bytecodeHash = rootChunk ? computeBytecodeHash(rootChunk) : sha256Hex('');
-
-  const encodedFrames = vm.frames.map(f => ({
-    kind: f.kind,
-    name: f.name,
-    fn: f.fn ? encodeValue(f.fn) : null,
-    chunkId: f.chunk ? registerChunk(f.chunk) : null,
-    ip: f.ip,
-    stack: f.stack.map(encodeValue),
-    env: f.env ? encodeValue(f.env) : null,
-    defers: (f.defers || []).map(d => ({ chunkId: registerChunk(d.code), env: encodeValue(d.env) })),
-    isActivation: Boolean(f.isActivation),
-    isFunc: Boolean(f.isFunc),
-    returnInstance: f.returnInstance ? encodeValue(f.returnInstance) : null,
-    tryDescriptor: f.tryDescriptor ? encodeDescriptor(f.tryDescriptor, 'try') : null,
-    tryPhase: f.tryPhase || null,
-    tryHandlerIdx: f.tryHandlerIdx ?? 0,
-    tryCompleted: Boolean(f.tryCompleted),
-    tryPendingError: f.tryPendingError !== undefined && f.tryPendingError !== null ? encodeValue(f.tryPendingError) : null,
-    tryPendingReturn: f.tryPendingReturn ? { active: f.tryPendingReturn.active, value: encodeValue(f.tryPendingReturn.value) } : null,
-    withDescriptor: f.withDescriptor ? encodeDescriptor(f.withDescriptor, 'with') : null,
-    withPhase: f.withPhase || null,
-    withEntered: (f.withEntered || []).map(encodeValue),
-    withItemIdx: f.withItemIdx ?? 0,
-    withPendingError: f.withPendingError !== undefined && f.withPendingError !== null ? encodeValue(f.withPendingError) : null,
-    withPendingReturn: f.withPendingReturn ? { active: f.withPendingReturn.active, value: encodeValue(f.withPendingReturn.value) } : null,
-    deferActive: Boolean(f.deferActive),
-    deferPendingError: f.deferPendingError !== undefined && f.deferPendingError !== null ? encodeValue(f.deferPendingError) : null,
-    deferPendingReturn: f.deferPendingReturn ? { active: f.deferPendingReturn.active, value: encodeValue(f.deferPendingReturn.value) } : null,
-    hofState: f.hofState ? encodePlainState(f.hofState) : null,
-    genState: f.genState ? encodeValue(f.genState) : null,
-  }));
+  const encodedFrames = vm.frames.map(f => {
+    const out = { kind: f.kind, name: f.name, ip: f.ip };
+    if (f.fn) out.fn = encodeValue(f.fn);
+    if (f.chunk) out.chunkId = registerChunk(f.chunk);
+    if (f.stack && f.stack.length) out.stack = f.stack.map(encodeValue);
+    if (f.env) out.env = encodeValue(f.env);
+    if (f.defers && f.defers.length) out.defers = f.defers.map(d => ({ chunkId: registerChunk(d.code), env: encodeValue(d.env) }));
+    if (f.isActivation) out.isActivation = true;
+    if (f.isFunc) out.isFunc = true;
+    if (f.returnInstance) out.returnInstance = encodeValue(f.returnInstance);
+    if (f.tryDescriptor) out.tryDescriptor = encodeDescriptor(f.tryDescriptor, 'try');
+    if (f.tryPhase) out.tryPhase = f.tryPhase;
+    if (f.tryHandlerIdx) out.tryHandlerIdx = f.tryHandlerIdx;
+    if (f.tryCompleted) out.tryCompleted = true;
+    if (f.tryPendingError !== undefined && f.tryPendingError !== null && f.tryPendingError !== NO_ERROR) out.tryPendingError = encodeValue(f.tryPendingError);
+    if (f.tryPendingReturn) out.tryPendingReturn = { active: f.tryPendingReturn.active, value: encodeValue(f.tryPendingReturn.value) };
+    if (f.withDescriptor) out.withDescriptor = encodeDescriptor(f.withDescriptor, 'with');
+    if (f.withPhase) out.withPhase = f.withPhase;
+    if (f.withEntered && f.withEntered.length) out.withEntered = f.withEntered.map(encodeValue);
+    if (f.withItemIdx) out.withItemIdx = f.withItemIdx;
+    if (f.withPendingError !== undefined && f.withPendingError !== null && f.withPendingError !== NO_ERROR) out.withPendingError = encodeValue(f.withPendingError);
+    if (f.withPendingReturn) out.withPendingReturn = { active: f.withPendingReturn.active, value: encodeValue(f.withPendingReturn.value) };
+    if (f.deferActive) out.deferActive = true;
+    if (f.deferPendingError !== undefined && f.deferPendingError !== null && f.deferPendingError !== NO_ERROR) out.deferPendingError = encodeValue(f.deferPendingError);
+    if (f.deferPendingReturn) out.deferPendingReturn = { active: f.deferPendingReturn.active, value: encodeValue(f.deferPendingReturn.value) };
+    if (f.hofState) out.hofState = encodePlainState(f.hofState);
+    if (f.genState) out.genState = encodeValue(f.genState);
+    return out;
+  });
 
   return new Snapshot({
     format: KSNAP_FORMAT,
@@ -498,12 +556,14 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
     reason,
     suspendValue: encodeValue(suspendValue),
     pushResumeValue,
+    includeChunks: Boolean(includeChunks),
     stats: {
       steps: vm.steps,
       memoryBytes: vm.memoryBytes,
       createdAt: new Date().toISOString(),
     },
-    chunks,
+    chunks: includeChunks ? chunks : null,
+    extraChunks: !includeChunks && extraChunks.length ? extraChunks : null,
     arena,
     frames: encodedFrames,
     exceptions: (vm._exceptions || []).map(encodeValue),
@@ -522,7 +582,21 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     }
   }
 
-  const decodedChunks = snap.chunks.map(c => decodePlainData(c));
+  let decodedChunks;
+  if (snap.includeChunks && Array.isArray(snap.chunks)) {
+    decodedChunks = snap.chunks.map(c => decodePlainData(c));
+  } else {
+    if (!chunk) {
+      throw new KynError(
+        'E_SNAPSHOT_MISMATCH',
+        'Slim .ksnap snapshot requires matching bytecode ({ chunk }) to resume; provide the .kyn/.kbc source or freeze with { includeChunks: true }.',
+      );
+    }
+    const { idToChunk } = indexChunkTree(chunk);
+    decodedChunks = snap.extraChunks
+      ? [...idToChunk, ...snap.extraChunks.map(c => decodePlainData(c))]
+      : idToChunk;
+  }
   const objects = new Array(snap.arena.length);
 
   // Phase 1: Allocate shell instances for all arena entries (cycle-safe!)
@@ -736,9 +810,9 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     kind: f.kind,
     name: f.name,
     fn: f.fn ? decodeValue(f.fn) : null,
-    chunk: f.chunkId !== null ? decodedChunks[f.chunkId] : null,
+    chunk: f.chunkId !== null && f.chunkId !== undefined ? decodedChunks[f.chunkId] : null,
     ip: f.ip,
-    stack: f.stack.map(decodeValue),
+    stack: (f.stack || []).map(decodeValue),
     env: f.env ? decodeValue(f.env) : null,
     defers: (f.defers || []).map(d => ({ code: decodedChunks[d.chunkId], env: decodeValue(d.env) })),
     isActivation: Boolean(f.isActivation),

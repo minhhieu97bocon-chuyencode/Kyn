@@ -44,17 +44,36 @@ final_val = outer()
   assert.equal(rt1.vm.isSuspended, true);
 
   const t0 = performance.now();
-  const snap = rt1.vm.freeze();
+  const snap = rt1.vm.freeze(); // default: includeChunks = false (slim)
   const serialized = Snapshot.serialize(snap);
   const freezeMs = performance.now() - t0;
   const ksnapBytes = Buffer.byteLength(serialized, 'utf8');
 
-  // Verify snapshot header & no replay of earlier steps
+  const fullSnap = rt1.vm.freeze({ includeChunks: true });
+  const fullSerialized = Snapshot.serialize(fullSnap);
+  const fullBytes = Buffer.byteLength(fullSerialized, 'utf8');
+
+  // Verify snapshot header & slim size
   assert.equal(snap.format, 'ksnap');
   assert.equal(snap.reason, 'suspend');
   assert.equal(snap.suspendValue, 'wait_human');
+  assert.equal(snap.includeChunks, false);
+  assert.equal(snap.chunks, null);
   assert.equal(snap.bytecodeHash, computeBytecodeHash(chunk));
-  assert.ok(ksnapBytes > 0);
+  assert.ok(ksnapBytes > 0 && ksnapBytes < 6000, `Expected slim .ksnap < 6KB, got ${ksnapBytes} bytes`);
+  assert.equal(fullSnap.includeChunks, true);
+  assert.ok(fullBytes > ksnapBytes * 5, `Expected full .ksnap >> slim .ksnap (${fullBytes} vs ${ksnapBytes})`);
+
+  // Slim .ksnap without { chunk } must throw E_SNAPSHOT_MISMATCH
+  assert.throws(
+    () => createRuntime({ stdout: () => {} }).vm.resume(Snapshot.deserialize(serialized), 500n),
+    (err) => err && err.code === 'E_SNAPSHOT_MISMATCH',
+  );
+
+  // Full .ksnap (includeChunks: true) resumes standalone without { chunk }
+  const standaloneRes = createRuntime({ stdout: () => {} }).vm.resume(Snapshot.deserialize(fullSerialized), 500n);
+  assert.equal(standaloneRes.status, 'completed');
+  assert.equal(standaloneRes.env.get('final_val'), 1605n);
 
   // Destroy old VM reference completely and resume in a brand-new VM
   const rt2 = createRuntime({ stdout: () => {} });
@@ -84,7 +103,7 @@ final_val = outer()
   // (3,0): +3 -> 19; (3,1): +4 -> 23;
   // total = 10+11+12+14+16 + 500 + 19+23 = 605; outer = 605 + 1000 = 1605
   assert.equal(resumed.env.get('final_val'), 1605n);
-  console.log(`[METRIC] Multi-frame .ksnap size: ${ksnapBytes} bytes | freeze+serialize: ${freezeMs.toFixed(3)}ms | deserialize+resume: ${resumeMs.toFixed(3)}ms`);
+  console.log(`[METRIC] Slim .ksnap (includeChunks=false): ${ksnapBytes} bytes vs Full (includeChunks=true): ${fullBytes} bytes | freeze+serialize: ${freezeMs.toFixed(3)}ms | deserialize+resume: ${resumeMs.toFixed(3)}ms`);
 });
 
 test('2. AI Agent fork() branching produces independent parallel outcomes without state bleed', () => {

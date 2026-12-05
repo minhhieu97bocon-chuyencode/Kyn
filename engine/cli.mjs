@@ -82,7 +82,7 @@ const CLI_CMD_ALIASES = {
 };
 
 function argumentsOf(argv) {
-  const options = { check: false, optimize: false, sandbox: false, policyFile: null, policy: null, wasmOffload: false, trace: false, traceLimit: 1000, maxWallTimeMs: null, maxSteps: 10_000_000, maxFrames: 256, maxMemoryBytes: 128 * 1024 * 1024, target: null, output: null, command: null, json: false, write: false, preempt: false, freezeOut: null, resumeFile: null, resumeVal: null, programArgs: [] };
+  const options = { check: false, optimize: false, sandbox: false, policyFile: null, policy: null, wasmOffload: false, trace: false, traceLimit: 1000, maxWallTimeMs: null, maxSteps: 10_000_000, maxFrames: 256, maxMemoryBytes: 128 * 1024 * 1024, target: null, output: null, command: null, json: false, write: false, preempt: false, freezeOut: null, includeChunks: false, resumeFile: null, resumeVal: null, programArgs: [] };
   const positional = [];
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
@@ -107,6 +107,7 @@ function argumentsOf(argv) {
     if (arg === '--json' || arg === '-j') { options.json = true; continue; }
     if (arg === '--write' || arg === '-w') { options.write = true; continue; }
     if (arg === '--preempt') { options.preempt = true; continue; }
+    if (arg === '--include-chunks' || arg === '--freeze-full') { options.includeChunks = true; continue; }
     if (arg === '--freeze' || arg === '--resume' || arg === '--resume-val') {
       if (index + 1 >= argv.length) throw new KynError('E_CLI', t('cli.missing_value', arg));
       const v = argv[++index];
@@ -353,11 +354,18 @@ export async function main(argv = process.argv.slice(2)) {
     if (command === 'repl') return await repl(options);
     if (command === 'resume' || options.resumeFile) {
       const snapPath = options.resumeFile || positional[1];
-      if (!snapPath) throw new KynError('E_CLI', 'resume requires <file.ksnap>');
+      if (!snapPath) throw new KynError('E_CLI', 'resume requires <file.ksnap> [source.kyn|bytecode.kbc]');
+      const srcPath = options.resumeFile ? positional[0] : positional[2];
+      let chunk = null;
+      if (srcPath) {
+        const rawSrc = fs.readFileSync(srcPath, 'utf8');
+        const compiled = path.extname(srcPath) === '.kbc' ? deserializeArtifact(rawSrc) : compile(rawSrc, srcPath);
+        chunk = options.optimize ? optimizeBytecode(compiled).code : compiled;
+      }
       const snapRaw = fs.readFileSync(snapPath, 'utf8');
       const snap = Snapshot.deserialize(snapRaw);
       const rt = createRuntime(options);
-      const res = rt.vm.resume(snap, options.resumeVal, { autoPreempt: options.preempt });
+      const res = rt.vm.resume(snap, options.resumeVal, { chunk, autoPreempt: options.preempt, includeChunks: options.includeChunks });
       if (res.status === 'suspended') {
         if (options.freezeOut) {
           atomicWrite(options.freezeOut, res.snapshot.serialize());
@@ -462,7 +470,7 @@ export async function main(argv = process.argv.slice(2)) {
     const rt = createRuntime({ ...options, autoPreempt: Boolean(options.preempt) });
     rt.runBytecode(code, { __file__: displayFilename, argv: [displayFilename, ...options.programArgs] });
     if (rt.vm.isSuspended) {
-      const snap = rt.vm.freeze();
+      const snap = rt.vm.freeze({ includeChunks: options.includeChunks });
       const serialized = snap.serialize();
       if (options.freezeOut) {
         atomicWrite(options.freezeOut, serialized);
