@@ -513,7 +513,7 @@ function hashable(key, vm) {
   }
   charge(vm);
 }
-function findKey(container, key, vm) {
+export function findKey(container, key, vm) {
   hashable(key, vm);
   if (container.has(key)) return { found: true, key };
   for (const existing of container.keys()) if (equals(existing, key, vm)) return { found: true, key: existing };
@@ -1421,7 +1421,7 @@ export function deleteAttr(target, name, vm = currentVM) {
 
 export class KynGenerator extends KynIterator {
   constructor(vm, fn, env) {
-    super(() => vm._stepGenerator(this, null), vm);
+    super(null, vm);
     this._vm = vm;
     this._fn = fn;
     this._chunk = fn.code;
@@ -1431,6 +1431,13 @@ export class KynGenerator extends KynIterator {
     this._done = false;
     this._started = false;
     this._sentValue = null;
+    this._savedFrames = null;
+    this._initBindings();
+  }
+  _initBindings() {
+    const vm = this._vm;
+    this.vm = vm;
+    this.advance = () => vm._stepGenerator(this, null);
     this.attributes = new Map([
       ['send', new NativeFunction('generator.send', (args) => {
         const res = this.send(args.length ? args[0] : null);
@@ -1457,11 +1464,10 @@ export class KynGenerator extends KynIterator {
     this._stack.length = 0;
   }
   throw(exc) {
-    this._done = true;
     const err = exc instanceof KynException ? exc
       : exc instanceof KynExceptionType ? this._vm.call(exc, [])
       : new KynException('RuntimeError', strValue(exc, this._vm));
-    throw err;
+    return this._vm._stepGenerator(this, null, err);
   }
 }
 

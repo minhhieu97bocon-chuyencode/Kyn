@@ -477,6 +477,9 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
       entry.done = Boolean(val._done);
       entry.started = Boolean(val._started);
       entry.sentValue = encodeValue(val._sentValue);
+      if (val._savedFrames && val._savedFrames.length) {
+        entry.savedFrames = val._savedFrames.map(encodeFrame);
+      }
       return { $ref: entry.id };
     }
     if (val instanceof KynCoroutine) {
@@ -546,7 +549,7 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
     return null;
   };
 
-  const encodedFrames = vm.frames.map(f => {
+  function encodeFrame(f) {
     const out = { kind: f.kind, name: f.name, ip: f.ip };
     if (f.fn) out.fn = encodeValue(f.fn);
     if (f.chunk) out.chunkId = registerChunk(f.chunk);
@@ -578,7 +581,8 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
     if (f.hofState) out.hofState = encodePlainState(f.hofState);
     if (f.genState) out.genState = encodeValue(f.genState);
     return out;
-  });
+  }
+  const encodedFrames = vm.frames.map(encodeFrame);
 
   return new Snapshot({
     format: KSNAP_FORMAT,
@@ -789,7 +793,6 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
       case 'generator': {
         const fn = decodeValue(entry.fn);
         const env = decodeValue(entry.env);
-        const gen = new KynGenerator(vm, fn, env);
         obj._vm = vm;
         obj._fn = fn;
         obj._chunk = decodedChunks[entry.chunkId];
@@ -799,9 +802,8 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
         obj._done = Boolean(entry.done);
         obj._started = Boolean(entry.started);
         obj._sentValue = decodeValue(entry.sentValue);
-        obj.attributes = gen.attributes;
-        obj.advance = gen.advance;
-        obj.vm = vm;
+        obj._savedFrames = entry.savedFrames ? entry.savedFrames.map(decodeFrame) : null;
+        obj._initBindings();
         break;
       }
       case 'coroutine':
@@ -822,7 +824,7 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     }
   }
 
-  const decodeDescriptor = (desc) => {
+  function decodeDescriptor(desc) {
     if (!desc) return null;
     if (desc.kind === 'try') {
       return {
@@ -846,7 +848,7 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
       };
     }
     return null;
-  };
+  }
 
   for (let i = 0; i < snap.arena.length; i++) {
     const entry = snap.arena[i];
@@ -864,7 +866,8 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     }
   }
 
-  const frames = snap.frames.map(f => ({
+  function decodeFrame(f) {
+    return {
     kind: f.kind,
     name: f.name,
     fn: f.fn ? decodeValue(f.fn) : null,
@@ -897,7 +900,9 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     deferPushedException: Boolean(f.deferPushedException),
     hofState: f.hofState ? decodePlainState(f.hofState) : null,
     genState: f.genState ? decodeValue(f.genState) : null,
-  }));
+    };
+  }
+  const frames = snap.frames.map(decodeFrame);
 
   return {
     frames,

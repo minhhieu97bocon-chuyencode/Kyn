@@ -1020,9 +1020,30 @@ export class Compiler {
         return;
       }
       case 'List': case 'Tuple': case 'Set':
-        expression.elements.forEach(element => this.expression(element));
+        expression.elements.forEach(element => {
+          if (element.type === 'Starred') {
+            this.expression(element.value);
+            this.emit('UNPACK_STARRED', null, element.span);
+          } else {
+            this.expression(element);
+          }
+        });
         this.emit(`BUILD_${expression.type.toUpperCase()}`, expression.elements.length, span);
         return;
+      case 'Starred':
+        this.error("can't use starred expression here", expression);
+      case 'YieldFrom': {
+        this.expression(expression.value);
+        this.emit('ITER', null, span);
+        const loopStart = this.instructions.length;
+        const doneJump = this.emit('FOR_NEXT', null, span);
+        this.emit('YIELD', null, span);
+        this.emit('POP', null, span);
+        this.emit('JUMP', loopStart, span);
+        this.patch(doneJump);
+        this.emit('CONST', null, span);
+        return;
+      }
       case 'Dict':
         expression.pairs.forEach(pair => { this.expression(pair.key); this.expression(pair.value); });
         this.emit('BUILD_DICT', expression.pairs.length, span);

@@ -308,6 +308,7 @@ export function validateChunk(code) {
             if (!operators.has(arg)) fail('Toán tử bytecode không hợp lệ.');
             return [op === 'UNARY' ? 1 : 2, 1];
           }
+          case 'UNPACK_STARRED': return [1, 1];
           case 'BUILD_LIST': case 'BUILD_TUPLE': case 'BUILD_SET': case 'BUILD_DICT':
             count(arg); return [arg * (op === 'BUILD_DICT' ? 2 : 1), 1];
           case 'UNPACK': count(arg); return [1, arg];
