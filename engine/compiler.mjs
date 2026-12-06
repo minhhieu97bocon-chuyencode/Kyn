@@ -31,6 +31,7 @@ function walkStatements(body, visit) {
         if (statement.final) walkStatements(statement.final, visit);
         break;
       case 'With': walkStatements(statement.body, visit); break;
+      case 'Match': statement.cases.forEach(c => walkStatements(c.body, visit)); break;
     }
   }
 }

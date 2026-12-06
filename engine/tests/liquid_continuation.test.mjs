@@ -276,3 +276,53 @@ out = hybrid_audit_pipeline("DOC-1", ["SSN:123 clause", "SSN:456 clause"], [20, 
     fs.rmSync(walDir, { recursive: true, force: true });
   }
 });
+
+test('7. Slim .ksnap custody check catches tampered nested function frame IP via indexChunkTree.idToChunk', () => {
+  const hmacSecret = 'nested-ip-secret';
+  const source = `
+def inner():
+    switch_host("cloud:python")
+    return 42
+
+res = inner()
+`;
+  const chunk = compile(source, '<nested-ip>');
+  const rt = createRuntime({ hostId: 'browser', stdout: () => {} });
+  rt.vm.run(chunk);
+  const signed = signSnapshot(rt.vm.freeze({ includeChunks: false }), hmacSecret);
+  assert.equal(signed.chunks, null);
+  assert.ok(signed.frames.length >= 2);
+
+  const tampered = Snapshot.deserialize(Snapshot.serialize(signed));
+  tampered.frames[tampered.frames.length - 1].ip = 999;
+  assert.throws(
+    () => verifySnapshotCustody(tampered, { hmacSecret, chunk, expectedTargetHost: 'cloud:python' }),
+    (err) => err.code === 'E_CUSTODY_INVALID',
+  );
+});
+
+test('8. Suspend/resume inside except E as e cleans up bound handler var and vm._exceptions stack', () => {
+  const source = `
+out = []
+try:
+    raise ValueError("boom")
+except ValueError as err:
+    out.append(str(err))
+    switch_host("cloud:python")
+    out.append(current_host())
+
+after_has_err = "err" in globals()
+`;
+  const chunk = compile(source, '<except-suspend>');
+  const rt1 = createRuntime({ hostId: 'browser', stdout: () => {} });
+  rt1.vm.run(chunk);
+  assert.equal(rt1.vm.isSuspended, true);
+  const ser = Snapshot.serialize(rt1.vm.freeze({ includeChunks: false }));
+
+  const rt2 = createRuntime({ hostId: 'cloud:python', stdout: () => {} });
+  const r2 = rt2.vm.resume(Snapshot.deserialize(ser), null, { chunk, hostId: 'cloud:python' });
+  assert.equal(r2.status, 'completed');
+  assert.deepEqual(r2.env.get('out'), ['boom', 'cloud:python']);
+  assert.equal(r2.env.get('after_has_err'), false);
+  assert.equal(rt2.vm._exceptions.length, 0);
+});

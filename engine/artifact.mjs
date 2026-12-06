@@ -413,7 +413,8 @@ export function serializeArtifact(code, source = '') {
       }
       return value;
     }, 2) + '\n';
-    if (Buffer.byteLength(serialized) > MAX_BYTES) fail('Tệp bytecode quá lớn.');
+    const byteLen = typeof Buffer !== 'undefined' ? Buffer.byteLength(serialized, 'utf8') : new TextEncoder().encode(serialized).length;
+    if (byteLen > MAX_BYTES) fail('Tệp bytecode quá lớn.');
     return serialized;
   });
 }
@@ -438,7 +439,8 @@ function decodeNumbers(value) {
 
 export function deserializeArtifact(serialized) {
   return bytecodeErrors(() => {
-    if (typeof serialized !== 'string' || Buffer.byteLength(serialized) > MAX_BYTES) fail('Tệp bytecode quá lớn hoặc không hợp lệ.');
+    const byteLen = typeof serialized === 'string' ? (typeof Buffer !== 'undefined' ? Buffer.byteLength(serialized, 'utf8') : new TextEncoder().encode(serialized).length) : 0;
+    if (typeof serialized !== 'string' || byteLen > MAX_BYTES) fail('Tệp bytecode quá lớn hoặc không hợp lệ.');
     let artifact;
     try { artifact = JSON.parse(serialized); }
     catch { fail('Không đọc được JSON bytecode.'); }

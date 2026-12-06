@@ -130,8 +130,9 @@ export class VirtualMachine {
 
   allocateMemory(bytes) {
     if (!Number.isFinite(bytes) || bytes < 0 || this.memoryBytes + bytes > this.maxMemoryBytes) {
+      const attempted = this.memoryBytes + bytes;
       this.memoryBytes = this.maxMemoryBytes + 1;
-      throw this._error('E_MEMORY_LIMIT', t('vm.memory_limit', this.memoryBytes + bytes, this.maxMemoryBytes));
+      throw this._error('E_MEMORY_LIMIT', t('vm.memory_limit', attempted, this.maxMemoryBytes));
     }
     this.memoryBytes += bytes;
   }

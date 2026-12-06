@@ -159,13 +159,22 @@ export function verifySnapshotCustody(snapshot, {
     if (expectedHash !== snap.bytecodeHash) {
       throw new KynError('E_SNAPSHOT_MISMATCH', `Bytecode hash mismatch: expected ${expectedHash}, got ${snap.bytecodeHash}.`);
     }
-    const frameChunks = snap.chunks || indexChunkTree(chunk);
-    for (const frame of snap.frames || []) {
+    const frameChunks = snap.chunks || indexChunkTree(chunk).idToChunk;
+    const isPreempt = snap.reason === 'preempt';
+    const frames = snap.frames || [];
+    for (let idx = 0; idx < frames.length; idx++) {
+      const frame = frames[idx];
+      const isTop = idx === frames.length - 1;
       const frameChunk = Number.isInteger(frame.chunkId) && frameChunks[frame.chunkId]
         ? frameChunks[frame.chunkId]
         : (frame.kind === 'module' ? chunk : null);
-      if (frameChunk && !isValidResumeInstructionPointer(frameChunk, frame.ip)) {
-        throw new KynError('E_CUSTODY_INVALID', `Invalid resume instruction pointer ip=${frame.ip} in frame '${frame.name}'.`);
+      if (frameChunk) {
+        if (!Number.isInteger(frame.ip) || frame.ip < 0 || frame.ip > frameChunk.instructions.length) {
+          throw new KynError('E_CUSTODY_INVALID', `Out-of-bounds instruction pointer ip=${frame.ip} in frame '${frame.name}'.`);
+        }
+        if (isTop && !isPreempt && !isValidResumeInstructionPointer(frameChunk, frame.ip)) {
+          throw new KynError('E_CUSTODY_INVALID', `Invalid resume instruction pointer ip=${frame.ip} in frame '${frame.name}'.`);
+        }
       }
     }
   }

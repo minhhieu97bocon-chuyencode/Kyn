@@ -562,15 +562,19 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
     if (f.tryCompleted) out.tryCompleted = true;
     if (f.tryPendingError !== undefined && f.tryPendingError !== null && f.tryPendingError !== NO_ERROR) out.tryPendingError = encodeValue(f.tryPendingError);
     if (f.tryPendingReturn) out.tryPendingReturn = { active: f.tryPendingReturn.active, value: encodeValue(f.tryPendingReturn.value) };
+    if (f.tryBoundHandlerName) out.tryBoundHandlerName = f.tryBoundHandlerName;
+    if (f.tryPushedException) out.tryPushedException = true;
     if (f.withDescriptor) out.withDescriptor = encodeDescriptor(f.withDescriptor, 'with');
     if (f.withPhase) out.withPhase = f.withPhase;
     if (f.withEntered && f.withEntered.length) out.withEntered = f.withEntered.map(encodeValue);
     if (f.withItemIdx) out.withItemIdx = f.withItemIdx;
     if (f.withPendingError !== undefined && f.withPendingError !== null && f.withPendingError !== NO_ERROR) out.withPendingError = encodeValue(f.withPendingError);
     if (f.withPendingReturn) out.withPendingReturn = { active: f.withPendingReturn.active, value: encodeValue(f.withPendingReturn.value) };
+    if (f.withPushedException) out.withPushedException = true;
     if (f.deferActive) out.deferActive = true;
     if (f.deferPendingError !== undefined && f.deferPendingError !== null && f.deferPendingError !== NO_ERROR) out.deferPendingError = encodeValue(f.deferPendingError);
     if (f.deferPendingReturn) out.deferPendingReturn = { active: f.deferPendingReturn.active, value: encodeValue(f.deferPendingReturn.value) };
+    if (f.deferPushedException) out.deferPushedException = true;
     if (f.hofState) out.hofState = encodePlainState(f.hofState);
     if (f.genState) out.genState = encodeValue(f.genState);
     return out;
@@ -701,14 +705,8 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     const entry = snap.arena[i];
     const obj = objects[i];
     switch (entry.kind) {
-      case 'bound_native_method': {
-        const recv = decodeValue(entry.receiver);
-        const resolved = getAttr(recv, entry.methodName, vm);
-        obj.callback = resolved.callback;
-        obj._boundReceiver = recv;
-        obj._boundMethodName = entry.methodName;
+      case 'bound_native_method':
         break;
-      }
       case 'list':
         for (const item of entry.items) obj.push(decodeValue(item));
         break;
@@ -850,6 +848,22 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     return null;
   };
 
+  for (let i = 0; i < snap.arena.length; i++) {
+    const entry = snap.arena[i];
+    if (entry.kind === 'class') {
+      const cls = objects[i];
+      const fresh = new KynClass(cls.name, cls.attributes, cls.bases);
+      cls.mro = fresh.mro;
+    } else if (entry.kind === 'bound_native_method') {
+      const obj = objects[i];
+      const recv = decodeValue(entry.receiver);
+      const resolved = getAttr(recv, entry.methodName, vm);
+      obj.callback = resolved.callback;
+      obj._boundReceiver = recv;
+      obj._boundMethodName = entry.methodName;
+    }
+  }
+
   const frames = snap.frames.map(f => ({
     kind: f.kind,
     name: f.name,
@@ -868,15 +882,19 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
     tryCompleted: Boolean(f.tryCompleted),
     tryPendingError: f.tryPendingError !== null && f.tryPendingError !== undefined ? decodeValue(f.tryPendingError) : NO_ERROR,
     tryPendingReturn: f.tryPendingReturn ? { active: f.tryPendingReturn.active, value: decodeValue(f.tryPendingReturn.value) } : null,
+    tryBoundHandlerName: f.tryBoundHandlerName ?? null,
+    tryPushedException: Boolean(f.tryPushedException),
     withDescriptor: f.withDescriptor ? decodeDescriptor(f.withDescriptor) : null,
     withPhase: f.withPhase,
     withEntered: (f.withEntered || []).map(decodeValue),
     withItemIdx: f.withItemIdx ?? 0,
     withPendingError: f.withPendingError !== null && f.withPendingError !== undefined ? decodeValue(f.withPendingError) : NO_ERROR,
     withPendingReturn: f.withPendingReturn ? { active: f.withPendingReturn.active, value: decodeValue(f.withPendingReturn.value) } : null,
+    withPushedException: Boolean(f.withPushedException),
     deferActive: Boolean(f.deferActive),
     deferPendingError: f.deferPendingError !== null && f.deferPendingError !== undefined ? decodeValue(f.deferPendingError) : NO_ERROR,
     deferPendingReturn: f.deferPendingReturn ? { active: f.deferPendingReturn.active, value: decodeValue(f.deferPendingReturn.value) } : null,
+    deferPushedException: Boolean(f.deferPushedException),
     hofState: f.hofState ? decodePlainState(f.hofState) : null,
     genState: f.genState ? decodeValue(f.genState) : null,
   }));
