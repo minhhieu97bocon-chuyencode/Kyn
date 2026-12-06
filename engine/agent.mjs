@@ -192,7 +192,7 @@ export class DurableAgentRunner {
     const vm = new VirtualMachine({
       builtins,
       stdout: this.stdout,
-      maxSteps = this.maxSteps,
+      maxSteps: this.maxSteps,
       maxFrames: this.maxFrames,
       maxMemoryBytes: this.maxMemoryBytes,
       sandbox: this.sandbox,
@@ -224,7 +224,7 @@ export class DurableAgentRunner {
           createdAt: new Date().toISOString(),
         };
         record.timeline.push(entry);
-        record.snapshotJson = snapJson,
+        record.snapshotJson = snapJson;
         record.status = 'running';
         this.store.save(runId, record);
 
@@ -279,7 +279,7 @@ export class DurableAgentRunner {
         createdAt: new Date().toISOString(),
       };
       record.timeline.push(entry);
-      record.snapshotJson = snapJson,
+      record.snapshotJson = snapJson;
       record.status = 'suspended';
       record.lastSuspend = toJsPlain(rawVal);
       this.store.save(runId, record);

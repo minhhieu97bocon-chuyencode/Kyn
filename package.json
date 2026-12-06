@@ -22,7 +22,7 @@
     "demo_samples/*.kyn"
   ],
   "scripts": {
-    "lint": "node --check engine/*.mjs engine/tests/*.mjs playground/*.mjs",
+    "lint": "node -e \"import('node:fs').then(async fs=>{const cp=await import('node:child_process');const p=await import('node:path');for(const d of ['engine','engine/tests','playground']){for(const f of fs.readdirSync(d)){if(f.endsWith('.mjs')){const r=cp.spawnSync(process.execPath,['--check',p.join(d,f)],{stdio:'inherit'});if(r.status!==0)process.exit(r.status);}}}})\"",
     "test": "node --test engine/tests/*.test.mjs",
     "start": "node engine/cli.mjs",
     "bench": "node engine/cli.mjs bench"

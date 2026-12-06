@@ -12,7 +12,7 @@ import { optimizeBytecode } from './optimizer.mjs';
 import { normalizePolicy, createPolicyChecker } from './policy.mjs';
 
 export { lex, Lexer } from './lexer.mjs';
-import { parse, Parser } from './parser.mjs';
+export { parse, Parser } from './parser.mjs';
 export { compile, Compiler, disassemble } from './compiler.mjs';
 export { VirtualMachine } from './vm.mjs';
 export { Snapshot, computeBytecodeHash, KSNAP_FORMAT, KSNAP_VERSION } from './snapshot.mjs';
