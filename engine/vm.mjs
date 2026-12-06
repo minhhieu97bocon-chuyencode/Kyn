@@ -638,6 +638,7 @@ export class VirtualMachine {
     }
     try {
       const res = this._trampoline(stopDepth);
+      if (this._suspended) return { done: false, value: null, suspended: true };
       if (res && res.__kynYielded) {
         return { done: false, value: res.value };
       }
