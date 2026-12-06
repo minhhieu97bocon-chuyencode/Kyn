@@ -932,7 +932,30 @@ export class Compiler {
     this.emit('DELETE', subj, span);
   }
 
+  findPureLeafViolation(nodes) {
+    const forbidden = new Set(['switch_host', 'suspend', 'ask_human', 'checkpoint', 'durable_call']);
+    let hit = null;
+    const scan = (node) => {
+      if (!node || typeof node !== 'object' || hit) return;
+      if (Array.isArray(node)) { node.forEach(scan); return; }
+      if (node.type === 'Function' || node.type === 'Class' || node.type === 'Lambda') return;
+      if (node.type === 'Call' && node.callee?.type === 'Name' && forbidden.has(node.callee.name)) {
+        hit = { name: node.callee.name, span: node.span };
+        return;
+      }
+      for (const [k, v] of Object.entries(node)) if (k !== 'span') scan(v);
+    };
+    scan(nodes);
+    return hit;
+  }
+
   functionDefinition(statement) {
+    if ((statement.decorators || []).some(d => d.type === 'Name' && (d.name === 'wasm' || d.name === 'kernel'))) {
+      const violation = this.findPureLeafViolation(statement.body);
+      if (violation) {
+        throw new KynError('SyntaxError', `@wasm pure-leaf function '${statement.name}' cannot call '${violation.name}'.`, violation.span);
+      }
+    }
     const names = this.decoratorTemps(statement.decorators);
     const code = this.functionCode(statement.name, statement.params, statement.body);
     FUNCTION_AST.set(code, statement);

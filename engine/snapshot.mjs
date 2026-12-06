@@ -3,7 +3,7 @@ import { KynError } from './diagnostics.mjs';
 import {
   Environment, NativeFunction, KynFunction, KynBoundMethod, KynClass, KynInstance,
   KynTuple, KynSlice, KynRange, KynException, KynExceptionType, KynIterator,
-  KynGenerator, KynCoroutine, KynSuper, KynNaN, floatValue, markModule, typeName, getAttr,
+  KynGenerator, KynCoroutine, KynSuper, KynHostRef, KynSealedBox, KynNaN, floatValue, markModule, typeName, getAttr,
 } from './values.mjs';
 
 const isNode = typeof process !== 'undefined' && Boolean(process.versions?.node);
@@ -147,7 +147,7 @@ function canonicalizeChunk(chunk) {
 }
 
 
-function indexChunkTree(rootChunk) {
+export function indexChunkTree(rootChunk) {
   const chunkToId = new Map();
   const idToChunk = [];
   const visit = (val) => {
@@ -189,6 +189,9 @@ export class Snapshot {
     this.bytecodeVersion = payload.bytecodeVersion ?? BYTECODE_VERSION;
     this.bytecodeHash = payload.bytecodeHash;
     this.reason = payload.reason || 'suspend';
+    this.sourceHost = payload.sourceHost ?? null;
+    this.targetHost = payload.targetHost ?? null;
+    this.custody = payload.custody ?? null;
     this.suspendValue = payload.suspendValue ?? null;
     this.pushResumeValue = Boolean(payload.pushResumeValue);
     this.includeChunks = payload.includeChunks !== undefined ? Boolean(payload.includeChunks) : Array.isArray(payload.chunks);
@@ -218,6 +221,9 @@ export class Snapshot {
       bytecodeVersion: snapshot.bytecodeVersion,
       bytecodeHash: snapshot.bytecodeHash,
       reason: snapshot.reason,
+      ...(snapshot.sourceHost ? { sourceHost: snapshot.sourceHost } : {}),
+      ...(snapshot.targetHost ? { targetHost: snapshot.targetHost } : {}),
+      ...(snapshot.custody ? { custody: snapshot.custody } : {}),
       suspendValue: snapshot.suspendValue,
       pushResumeValue: snapshot.pushResumeValue,
       includeChunks: snapshot.includeChunks,
@@ -271,7 +277,7 @@ export class Snapshot {
   }
 }
 
-export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, pushResumeValue = false, includeChunks = false } = {}) {
+export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, pushResumeValue = false, includeChunks = false, sourceHost = null, targetHost = null } = {}) {
   if (!vm.frames || !vm.frames.length) {
     throw new KynError('E_SNAPSHOT', 'Cannot freeze VM with an empty frame stack');
   }
@@ -422,6 +428,22 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
       entry.attributes = Array.from(val.attributes.entries()).map(([k, v]) => [k, encodeValue(v)]);
       return { $ref: entry.id };
     }
+    if (val instanceof KynHostRef) {
+      const entry = allocArena(val, 'host_ref');
+      entry.hostId = val.hostId;
+      entry.handleId = val.handleId;
+      entry.expiresAtMs = val.expiresAtMs;
+      entry.typeTag = val.typeTag;
+      return { $ref: entry.id };
+    }
+    if (val instanceof KynSealedBox) {
+      const entry = allocArena(val, 'sealed_box');
+      entry.ciphertext = val.ciphertext;
+      entry.keyId = val.keyId;
+      entry.iv = val.iv;
+      entry.tag = val.tag;
+      return { $ref: entry.id };
+    }
     if (val instanceof KynSuper) {
       const entry = allocArena(val, 'super');
       entry.startClass = encodeValue(val.startClass);
@@ -560,6 +582,8 @@ export function captureSnapshot(vm, { reason = 'suspend', suspendValue = null, p
     bytecodeVersion: BYTECODE_VERSION,
     bytecodeHash,
     reason,
+    sourceHost,
+    targetHost,
     suspendValue: encodeValue(suspendValue),
     pushResumeValue,
     includeChunks: Boolean(includeChunks),
@@ -628,6 +652,8 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
       case 'class': objects[i] = Object.create(KynClass.prototype); break;
       case 'instance': objects[i] = Object.create(KynInstance.prototype); break;
       case 'super': objects[i] = Object.create(KynSuper.prototype); break;
+      case 'host_ref': objects[i] = new KynHostRef(entry.hostId, entry.handleId, entry.expiresAtMs, entry.typeTag); break;
+      case 'sealed_box': objects[i] = new KynSealedBox(entry.ciphertext, entry.keyId, entry.iv, entry.tag); break;
       case 'exc_type': objects[i] = new KynExceptionType(entry.name, typeof entry.baseName === 'string' ? entry.baseName : null); break;
       case 'exc': objects[i] = new KynException(entry.excType, entry.message); break;
       case 'generator': objects[i] = Object.create(KynGenerator.prototype); break;
@@ -748,6 +774,9 @@ export function restoreSnapshot(vm, snapshot, { chunk = null } = {}) {
         obj.startClass = decodeValue(entry.startClass);
         obj.instanceOrClass = decodeValue(entry.instanceOrClass);
         obj.owner = obj.instanceOrClass instanceof KynInstance ? obj.instanceOrClass.cls : obj.instanceOrClass;
+        break;
+      case 'host_ref':
+      case 'sealed_box':
         break;
       case 'exc_type':
         obj.baseName = typeof entry.baseName === 'string' || entry.baseName === null ? entry.baseName : decodeValue(entry.baseName);

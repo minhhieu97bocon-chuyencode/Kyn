@@ -4,7 +4,7 @@ import { validateChunk } from './artifact.mjs';
 import { tryCompileWasmFunction, WASM_FALLBACK } from './wasm_offload.mjs';
 import { captureSnapshot, restoreSnapshot, Snapshot, NO_ERROR } from './snapshot.mjs';
 import {
-  Environment, NativeFunction, KynFunction, KynBoundMethod, KynClass, KynInstance,
+  Environment, NativeFunction, KynFunction, KynBoundMethod, KynClass, KynInstance, HostResourceRegistry,
   KynTuple, KynSlice, KynException, KynExceptionType, KynIterator, KynGenerator, KynCoroutine, integer, typeName,
   truthy, repr, strValue, binary, unary, compare, iterate, getItem, setItem,
   getSlice, getAttr, setAttr, dictSet, setAdd, markModule, withValueContext,
@@ -27,6 +27,7 @@ export class VirtualMachine {
     builtins = {}, stdout, maxSteps = 1e7, maxFrames = 256, maxMemoryBytes = 128 * 1024 * 1024,
     maxWallTimeMs = null, moduleLoader, sandbox = false, policy = null, policyChecker = null,
     wasmOffload = false, autoPreempt = false, trace = false, traceLimit = 1000,
+    hostId = 'local', hostRegistry = null, sealedKey = null,
   } = {}) {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || !Number.isSafeInteger(maxFrames) || maxFrames < 1 || !Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 1) {
       throw new KynError('E_VM_LIMIT', 'VM limits must be positive safe integers', null);
@@ -68,6 +69,9 @@ export class VirtualMachine {
     this._lastWallTimeMs = 0;
     this._wasmCache = new WeakMap();
     this._suspended = null;
+    this.hostId = typeof hostId === 'string' && hostId.trim() ? hostId.trim() : 'local';
+    this.hostRegistry = hostRegistry || new HostResourceRegistry();
+    this.sealedKey = sealedKey || null;
     this._nativeRegistry = new Map();
     this._indexBuiltins();
   }
@@ -101,8 +105,14 @@ export class VirtualMachine {
     return this._suspended !== null;
   }
 
-  suspend(value = null) {
-    this._suspended = { reason: 'suspend', value, pushResumeValue: true };
+  suspend(value = null, reason = 'suspend', extra = {}) {
+    this._suspended = {
+      reason,
+      value,
+      pushResumeValue: true,
+      targetHost: extra?.targetHost ?? null,
+      sourceHost: extra?.sourceHost ?? this.hostId,
+    };
     return null;
   }
 
@@ -113,6 +123,8 @@ export class VirtualMachine {
       suspendValue: info.value ?? null,
       pushResumeValue: Boolean(info.pushResumeValue),
       includeChunks: Boolean(includeChunks),
+      sourceHost: info.sourceHost ?? this.hostId,
+      targetHost: info.targetHost ?? null,
     });
   }
 
@@ -327,7 +339,7 @@ export class VirtualMachine {
         lastVal = this._trampoline(0);
       });
       if (this._suspended) {
-        return { status: 'suspended', reason: this._suspended.reason, snapshot: this.freeze({ includeChunks: Boolean(options.includeChunks) }) };
+        return { status: 'suspended', reason: this._suspended.reason, targetHost: this._suspended.targetHost ?? null, snapshot: this.freeze({ includeChunks: Boolean(options.includeChunks) }) };
       }
       return { status: 'completed', env: moduleEnv, result: lastVal };
     } finally {
@@ -338,6 +350,9 @@ export class VirtualMachine {
   resume(snapshot, resumeValue = null, options = {}) {
     const prevPreempt = this.autoPreempt;
     if (options.autoPreempt !== undefined) this.autoPreempt = Boolean(options.autoPreempt);
+    if (typeof options.hostId === 'string' && options.hostId.trim()) this.hostId = options.hostId.trim();
+    if (options.hostRegistry) this.hostRegistry = options.hostRegistry;
+    if (options.sealedKey !== undefined) this.sealedKey = options.sealedKey;
     try {
       let result = null;
       let rootEnv = null;
@@ -356,7 +371,7 @@ export class VirtualMachine {
         result = this._trampoline(0);
       });
       if (this._suspended) {
-        return { status: 'suspended', reason: this._suspended.reason, snapshot: this.freeze({ includeChunks: Boolean(options.includeChunks) }) };
+        return { status: 'suspended', reason: this._suspended.reason, targetHost: this._suspended.targetHost ?? null, snapshot: this.freeze({ includeChunks: Boolean(options.includeChunks) }) };
       }
       return { status: 'completed', env: rootEnv, result };
     } finally {
