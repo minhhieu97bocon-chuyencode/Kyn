@@ -2,7 +2,7 @@
 
 All notable changes to **Kyn** (`kyn-engine`) are documented in this file.
 
-## [1.2.0] - 2026-12-06
+## [1.1.4] - 2026-12-06
 
 - **Durable Agent SDK & Time-Travel (`engine/agent.mjs`):** Added `DurableAgentRunner`, `MemorySnapshotStore`, `FileSnapshotStore`, and host builtins (`ask_human`, `checkpoint`, `durable_call`) supporting zero-replay Human-in-the-Loop approvals, host effect execution, parallel `fork()`, and `rewind()` time-travel across `.ksnap` timelines.
 - **Snapshot Time-Travel CLI (`engine/cli.mjs`):** Added `kyn snap inspect <file.ksnap> [--json]` and `kyn snap fork <file.ksnap> -o <branch.ksnap>`.

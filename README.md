@@ -38,7 +38,7 @@ node engine/cli.mjs resume checkpoint.ksnap --resume-val 42
 ```
 
 
-## Durable Agent SDK & Time-Travel (`v1.2.0`)
+## Durable Agent SDK & Time-Travel (`v1.1.4`)
 
 - **High-Level Agent Primitives (`engine/agent.mjs`):** `DurableAgentRunner` wraps `.ksnap` continuations with `ask_human(prompt, options)`, `checkpoint(label)`, and `durable_call(name, payload)` plus `MemorySnapshotStore` / `FileSnapshotStore`, `fork()`, and `rewind()`.
 - **Snapshot CLI (`engine/cli.mjs`):**
