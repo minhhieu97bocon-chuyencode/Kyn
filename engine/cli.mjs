@@ -43,450 +43,11 @@ const HELP = `Kyn ${VERSION} â€” lÃµi ngÃ´n ngá»¯ Ä‘á»™c láº­p, khÃ´ng cáº§n Pyt
   --json              Xuáº¥t JSON cho bench/doctor
   --version           PhiÃªn báº£n lÃµi
 
-REPL: :help xem lá»‡nh, :clear xÃ³a mÃ n hÃ¬nh, :info thÃ´ng tin, :quit thoÃ¡t.
+REPL: :help xem lá»‡nh, :clear xÃ³a mÃ n hÃ¬nh) | :info (thÃ´ng tin phiÃªn báº£n) | :quit (thoÃ¡t)
 Bridge há»‡ sinh thÃ¡i cÅ©: python -m kyn <tá»‡p.kyn>
-LÃµi má»›i khÃ´ng tá»± chuyá»ƒn sang Python khi gáº·p tÃ­nh nÄƒng chÆ°a há»— trá»£.
+LÃµi má»›i khÃ´ng tá»± chuyá»ƒn sang Python khi gáº·p tÃ­nh nÄƒng chiang há»— trá»£.
 `;
 
 function atomicWrite(filename, content) {
   const target = path.resolve(filename);
-  const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
-  try {
-    fs.writeFileSync(temp, content, { encoding: 'utf8', flag: 'wx' });
-    fs.renameSync(temp, target);
-  } finally {
-    if (fs.existsSync(temp)) fs.unlinkSync(temp);
-  }
-}
-
-function parseScaledInt(raw, arg, multipliers) {
-  const m = /^([1-9][0-9]*)([a-zA-Z]*)$/u.exec(String(raw).trim());
-  if (!m) throw new KynError('E_CLI', t('cli.invalid_positive_int', arg));
-  const num = Number(m[1]);
-  const suffix = m[2].toLowerCase();
-  const mult = suffix === '' ? 1 : multipliers[suffix];
-  if (!mult || !Number.isSafeInteger(num * mult)) throw new KynError('E_CLI', t('cli.invalid_positive_int', arg));
-  return num * mult;
-}
-
-const CLI_CMD_ALIASES = {
-  r: 'run',
-  c: 'compile',
-  f: 'fmt',
-  l: 'lint',
-  t: 'test',
-  d: 'doctor',
-  b: 'bench',
-  i: 'init',
-  v: 'version',
-};
-
-function argumentsOf(argv) {
-  const options = { check: false, optimize: false, sandbox: false, policyFile: null, policy: null, wasmOffload: false, trace: false, traceLimit: 1000, maxWallTimeMs: null, maxSteps: 10_000_000, maxFrames: 256, maxMemoryBytes: 128 * 1024 * 1024, target: null, output: null, command: null, json: false, write: false, preempt: false, freezeOut: null, includeChunks: false, resumeFile: null, resumeVal: null, programArgs: [] };
-  const positional = [];
-  for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index];
-    if (arg === '--') { options.programArgs = argv.slice(index + 1); break; }
-    if (arg === '--check') { options.check = true; continue; }
-    if (arg === '--opt' || arg === '-O') { options.optimize = true; continue; }
-    if (arg === '--sandbox' || arg === '-s') { options.sandbox = true; continue; }
-    if (arg === '--wasm-jit' || arg === '-W') { options.wasmOffload = true; continue; }
-    if (arg === '--trace' || arg === '-T') { options.trace = true; continue; }
-    if (arg === '--policy' || arg === '-p') {
-      const next = argv[++index];
-      if (!next) throw new KynError('E_CLI', 'Missing path after --policy');
-      options.policyFile = next;
-      options.sandbox = true;
-      continue;
-    }
-    if (arg.startsWith('--policy=')) {
-      options.policyFile = arg.slice('--policy='.length);
-      options.sandbox = true;
-      continue;
-    }
-    if (arg === '--json' || arg === '-j') { options.json = true; continue; }
-    if (arg === '--write' || arg === '-w') { options.write = true; continue; }
-    if (arg === '--preempt') { options.preempt = true; continue; }
-    if (arg === '--include-chunks' || arg === '--freeze-full') { options.includeChunks = true; continue; }
-    if (arg === '--freeze' || arg === '--resume' || arg === '--resume-val') {
-      if (index + 1 >= argv.length) throw new KynError('E_CLI', t('cli.missing_value', arg));
-      const v = argv[++index];
-      if (arg === '--freeze') options.freezeOut = v;
-      else if (arg === '--resume') options.resumeFile = v;
-      else options.resumeVal = JSON.parse(v);
-      continue;
-    }
-    if (['-c', '--command', '-e', '--eval', '-o', '--output', '--max-steps', '--steps', '--max-frames', '--frames', '--max-memory', '--mem', '--max-wall-time', '--time', '--timeout', '--target', '--lang'].includes(arg)) {
-      if (index + 1 >= argv.length) throw new KynError('E_CLI', t('cli.missing_value', arg));
-      const value = argv[++index];
-      if (arg === '-c' || arg === '--command' || arg === '-e' || arg === '--eval') options.command = value;
-      else if (arg === '-o' || arg === '--output') options.output = value;
-      else if (arg === '--target') options.target = value;
-      else if (arg === '--lang') {
-        if (!['en', 'vi'].includes(value.toLowerCase())) throw new KynError('E_CLI', t('cli.invalid_lang', value));
-        setLocale(value.toLowerCase());
-      }
-      else if (arg === '--max-memory' || arg === '--mem') {
-        options.maxMemoryBytes = parseScaledInt(value, arg, { b: 1, k: 1024, kb: 1024, m: 1024 * 1024, mb: 1024 * 1024, g: 1024 ** 3, gb: 1024 ** 3 });
-      }
-      else if (arg === '--max-wall-time' || arg === '--time' || arg === '--timeout') {
-        options.maxWallTimeMs = parseScaledInt(value, arg, { ms: 1, s: 1000, sec: 1000 });
-      }
-      else if (arg === '--max-steps' || arg === '--steps') {
-        options.maxSteps = parseScaledInt(value, arg, { k: 1000, m: 1_000_000 });
-      }
-      else {
-        options.maxFrames = parseScaledInt(value, arg, { k: 1000 });
-      }
-      continue;
-    }
-    if (arg !== '-' && arg.startsWith('-')) throw new KynError('E_CLI', t('cli.unknown_option', arg));
-    positional.push(arg);
-  }
-  if (options.policyFile) {
-    options.policy = JSON.parse(fs.readFileSync(path.resolve(options.policyFile), 'utf8'));
-  }
-  return { options, positional };
-}
-
-// --- REPL helpers: history + completion (1.0.0) ---
-function historyPath() {
-  const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
-  return path.join(home, '.kyn_history');
-}
-function loadHistory() {
-  try {
-    return fs.readFileSync(historyPath(), 'utf8').split('\n').filter(Boolean).slice(-500);
-  } catch { return []; }
-}
-function saveHistory(lines) {
-  try {
-    fs.writeFileSync(historyPath(), [...new Set(lines)].slice(-500).join('\n') + '\n', { encoding: 'utf8' });
-  } catch { /* REPL khÃ´ng Ä‘Æ°á»£c cháº¿t do ghi history */ }
-}
-const REPL_COMPLETIONS = [
-  'if', 'elif', 'else', 'while', 'for', 'in', 'def', 'return', 'class',
-  'try', 'except', 'finally', 'raise', 'assert', 'import', 'from', 'as', 'with', 'break',
-  'continue', 'pass', 'and', 'or', 'not', 'is', 'global', 'nonlocal', 'del',
-  'const', 'defer', 'async', 'await', 'yield', 'match', 'case',
-  'print', 'len', 'range', 'int', 'float', 'str', 'repr', 'bool', 'list', 'tuple',
-  'dict', 'set', 'sum', 'min', 'max', 'sorted', 'map', 'filter', 'zip', 'enumerate', 'any', 'all',
-  'type', 'isinstance', 'callable', 'bin', 'hex', 'oct', 'id', 'hash', 'dir', 'slice', 'format',
-  'globals', 'locals', 'vars', 'help', 'suspend', 'kernel', 'wasm',
-  'true', 'false', 'null', 'True', 'False', 'None',
-];
-function completer(line, globals) {
-  const word = String(line).split(/\W+/u).at(-1) || '';
-  const scopeNames = [...(globals?.bindings?.keys?.() ?? [])].filter((n) => typeof n === 'string' && !n.startsWith('\u0000'));
-  const candidates = [...new Set([...REPL_COMPLETIONS, ...scopeNames])].filter((c) => c.startsWith(word));
-  return [candidates, word];
-}
-
-async function repl(options) {
-  const runtime = createRuntime(options);
-  const globals = new Environment();
-  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const history = loadHistory();
-  const terminal = createInterface({
-    input: process.stdin, output: process.stdout, terminal: interactive,
-    completer: interactive ? (line) => completer(line, globals) : undefined,
-  });
-  process.stdout.write(`Kyn ${VERSION}; gÃµ :help Ä‘á»ƒ xem lá»‡nh, :quit Ä‘á»ƒ thoÃ¡t, dÃ²ng trá»‘ng káº¿t thÃºc khá»‘i lá»‡nh.\n`);
-  let source = '';
-  const prompt = () => {
-    if (interactive) { terminal.setPrompt(source ? '... ' : '>>> '); terminal.prompt(); }
-  };
-  prompt();
-  try {
-    for await (const line of terminal) {
-      const trimmed = line.trim();
-      if (!source && [':quit', ':thoÃ¡t', ':exit'].includes(trimmed)) break;
-      if (!source && trimmed === ':help') {
-        process.stdout.write('Lá»‡nh REPL: :help | :clear (xÃ³a mÃ n hÃ¬nh) | :info (phiÃªn báº£n) | :quit (thoÃ¡t)\n');
-        prompt(); continue;
-      }
-      if (!source && trimmed === ':clear') {
-        process.stdout.write('\u001b[2J\u001b[H');
-        prompt(); continue;
-      }
-      if (!source && trimmed === ':info') {
-        process.stdout.write(`Kyn ${VERSION} (bytecode v${BYTECODE_VERSION}, ${process.version})\n`);
-        prompt(); continue;
-      }
-      history.push(line);
-      source += `${line}\n`;
-      if ((line.trimEnd().endsWith(':') || /^[ \t]/u.test(line)) && line.trim()) { prompt(); continue; }
-      if (!trimmed && !source.trim()) { source = ''; prompt(); continue; }
-      let code;
-      try { code = compile(source, '<repl>'); } catch (error) {
-        if (line.trim() && (error.code === 'E_INDENT' || /chÆ°a.*Ä‘Ã³ng|expected.*(?:INDENT|DEDENT)|cáº§n.*(?:khá»‘i|thá»¥t)/iu.test(error.message))) { prompt(); continue; }
-        const { knownNamesFromSource } = await import('./diagnostics.mjs');
-        process.stderr.write(formatDiagnostic(error, source, { knownNames: knownNamesFromSource(source) }) + '\n');
-        source = '';
-        prompt();
-        continue;
-      }
-      try {
-        runtime.runBytecode(code, globals);
-      } catch (error) {
-        const { knownNamesFromSource } = await import('./diagnostics.mjs');
-        process.stderr.write(formatDiagnostic(error, source, { knownNames: knownNamesFromSource(source) }) + '\n');
-      }
-      source = '';
-      prompt();
-    }
-  } finally {
-    terminal.close();
-    if (history.length) saveHistory(history);
-  }
-  return 0;
-}
-
-function benchmark(json) {
-  const source = 'total = 0\nfor i in range(10000):\n    total += i * i\n';
-  const code = compile(source, '<benchmark>');
-  const runtime = createRuntime({ stdout: () => {} });
-  for (let count = 0; count < 3; count++) runtime.runBytecode(code);
-  const times = [];
-  for (let count = 0; count < 7; count++) {
-    const start = performance.now();
-    const env = runtime.runBytecode(code);
-    const elapsed = performance.now() - start;
-    if (env.get('total') !== 333283335000n) throw new KynError('E_BENCH', 'Káº¿t quáº£ benchmark sai.');
-    times.push(elapsed);
-  }
-  const ordered = [...times].sort((a, b) => a - b);
-  const report = {
-    engine: VERSION, host: process.version, platform: process.platform,
-    workload: 'sum(i*i for i in range(10000)); BigInt, 3 warmups, 7 samples',
-    medianMs: ordered[3], minMs: ordered[0], maxMs: ordered.at(-1), samplesMs: times,
-    note: 'Äo riÃªng VM Kyn; khÃ´ng pháº£i báº±ng chá»©ng nhanh hÆ¡n CPython, native AOT hoáº·c JIT bytecode.',
-  };
-  process.stdout.write(json ? JSON.stringify(report, null, 2) + '\n' : `Kyn VM / ${process.version}: trung vá»‹ ${report.medianMs.toFixed(3)} ms; min ${report.minMs.toFixed(3)}; max ${report.maxMs.toFixed(3)}\n${report.note}\n`);
-  return 0;
-}
-
-function doctor(json) {
-  const checks = [];
-  const add = (name, ok, detail) => { checks.push({ name, ok, detail }); return ok; };
-  add('node-version', Number(process.version.slice(1).split('.')[0]) >= 18, process.version);
-  let versionOk = false;
-  try { versionOk = typeof VERSION === 'string' && /^\d+\.\d+\.\d+/u.test(VERSION); } catch { versionOk = false; }
-  add('engine-version', versionOk, VERSION);
-  let compileOk = false;
-  try {
-    const demo = compile('in("Xin chÃ o", 2 ** 100)\n', '<doctor>');
-    const artifact = serializeArtifact(demo, 'in("Xin chÃ o", 2 ** 100)\n');
-    const back = deserializeArtifact(artifact);
-    compileOk = back.version === BYTECODE_VERSION && back.instructions.length > 0;
-  } catch (error) { compileOk = false; }
-  add('compile-artifact-roundtrip', compileOk, `bytecode v${BYTECODE_VERSION}`);
-  let optOk = false;
-  try {
-    const fast = optimizeBytecode(compile('x = (2 + 3) * 4\n', '<doctor-opt>'));
-    optOk = fast.stats.foldedExpressions >= 1;
-  } catch { optOk = false; }
-  add('optimizer-fold', optOk, 'CONST folding');
-  let runOk = false;
-  try {
-    const rt = createRuntime({ stdout: () => {} });
-    const env = rt.run('total = 0\nfor i in range(10):\n    total += i\n');
-    runOk = env.get('total') === 45n;
-  } catch { runOk = false; }
-  add('vm-smoke', runOk, 'sum range(10)=45');
-  const passed = checks.filter((c) => c.ok).length;
-  const report = { engine: VERSION, host: process.version, platform: process.platform, checks, passed, total: checks.length, ok: passed === checks.length };
-  process.stdout.write(json ? JSON.stringify(report, null, 2) + '\n' : checks.map((c) => `${c.ok ? 'âœ“' : 'âœ—'} ${c.name}: ${c.detail}`).join('\n') + `\nÄiá»ƒm: ${passed}/${checks.length}\n`);
-  return report.ok ? 0 : 1;
-}
-
-export async function main(argv = process.argv.slice(2)) {
-  let source = '';
-  try {
-    const langIdx = argv.indexOf('--lang');
-    if (langIdx !== -1 && argv[langIdx + 1]) {
-      const lv = argv[langIdx + 1].toLowerCase();
-      if (lv === 'en' || lv === 'vi') setLocale(lv);
-    }
-    if (['--help', '-h', 'help', 'h'].includes(argv[0]) || (argv.includes('--help') && !argv.some((a) => a === '-c' || a === '-e' || a === '--eval'))) {
-      process.stdout.write(t('cli.help', VERSION) + '\n');
-      return 0;
-    }
-    const helpable = new Set(['fmt', 'lint', 'test', 'doctor', 'bench', 'check', 'compile', 'wasm', 'build', 'init', 'dis', 'tokens', 'ast', 'run', 'repl', 'lsp', 'info']);
-    if (argv.length >= 2 && helpable.has(argv[0]) && ['--help', '-h', 'help'].includes(argv[1])) { process.stdout.write(t('cli.help', VERSION) + '\n'); return 0; }
-    if (argv.length === 1 && ['--version', '-V', '-v', 'version', 'v'].includes(argv[0])) { process.stdout.write(`Kyn ${VERSION}\n`); return 0; }
-    const { options, positional } = argumentsOf(argv);
-    let rawCmd = options.command !== null ? 'run' : positional[0] ?? 'repl';
-    if (rawCmd === 's' || rawCmd === 'sb') {
-      options.sandbox = true;
-      rawCmd = 'run';
-    } else if (rawCmd === 'w') {
-      options.wasmOffload = true;
-      rawCmd = 'run';
-    }
-    const command = CLI_CMD_ALIASES[rawCmd] ?? rawCmd;
-    if (command === 'info') {
-      process.stdout.write(JSON.stringify({ version: VERSION, bytecodeVersion: BYTECODE_VERSION, host: process.version, architecture: 'Lexer â†’ AST â†’ Verified Bytecode â†’ Trampoline Continuation VM (.ksnap)', requiresPython: false, features: ['Process-as-a-Value .ksnap freeze/fork/resume', 'Co-operative --preempt step-slice execution', 'SHA-256 bytecodeHash snapshot guard', 'Cycle-safe Arena ID heap serializer', 'lazy iterators and itertools', 'async/await and generators/yield', 'match/case pattern matching', 'isolated @kernel/@wasm leaf offload', 'optional --sandbox isolation mode'], sandbox: Boolean(options.sandbox), sandboxModeSupported: true }, null, 2) + '\n');
-      return 0;
-    }
-    if (command === 'init') {
-      const targetDir = path.resolve(positional[1] || '.');
-      fs.mkdirSync(targetDir, { recursive: true });
-      const manifestPath = path.join(targetDir, 'kyn.toml');
-      const mainPath = path.join(targetDir, 'main.kyn');
-      if (fs.existsSync(manifestPath)) throw new KynError('E_CLI', t('cli.init_exists', manifestPath));
-      const pkgName = path.basename(targetDir).toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'kyn-app';
-      fs.writeFileSync(manifestPath, `[package]\nname = "${pkgName}"\nversion = "0.1.0"\nentry = "main.kyn"\n\n[dependencies]\n`, 'utf8');
-      if (!fs.existsSync(mainPath)) {
-        fs.writeFileSync(mainPath, 'def greet(name):\n    print("Hello from Kyn,", name)\n\ngreet("World")\n', 'utf8');
-      }
-      process.stdout.write(t('cli.init_created', targetDir) + '\n');
-      return 0;
-    }
-    if (command === 'version') { process.stdout.write(options.json ? JSON.stringify({ name: 'kyn-engine', version: VERSION }) + '\n' : `Kyn ${VERSION}\n`); return 0; }
-    if (command === 'bench') return benchmark(options.json);
-    if (command === 'doctor') return doctor(options.json);
-    if (command === 'lsp') {
-      const { startLSP } = await import('./lsp.mjs');
-      startLSP();
-      return 0;
-    }
-    if (command === 'repl') return await repl(options);
-    if (command === 'resume' || options.resumeFile) {
-      const snapPath = options.resumeFile || positional[1];
-      if (!snapPath) throw new KynError('E_CLI', 'resume requires <file.ksnap> [source.kyn|bytecode.kbc]');
-      const srcPath = options.resumeFile ? positional[0] : positional[2];
-      let chunk = null;
-      if (srcPath) {
-        const rawSrc = fs.readFileSync(srcPath, 'utf8');
-        const compiled = path.extname(srcPath) === '.kbc' ? deserializeArtifact(rawSrc) : compile(rawSrc, srcPath);
-        chunk = options.optimize ? optimizeBytecode(compiled).code : compiled;
-      }
-      const snapRaw = fs.readFileSync(snapPath, 'utf8');
-      const snap = Snapshot.deserialize(snapRaw);
-      const rt = createRuntime(options);
-      const res = rt.vm.resume(snap, options.resumeVal, { chunk, autoPreempt: options.preempt, includeChunks: options.includeChunks });
-      if (res.status === 'suspended') {
-        if (options.freezeOut) {
-          atomicWrite(options.freezeOut, res.snapshot.serialize());
-          process.stdout.write(JSON.stringify({ status: 'suspended', reason: res.reason, snapshot: options.freezeOut, bytes: Buffer.byteLength(res.snapshot.serialize()) }) + '\n');
-        } else {
-          process.stdout.write(res.snapshot.serialize() + '\n');
-        }
-        return 2;
-      }
-      if (options.json) process.stdout.write(JSON.stringify({ status: 'completed' }) + '\n');
-      return 0;
-    }
-    if (command === 'fmt') {
-      const { formatSource, checkStyle } = await import('./formatter.mjs');
-      const filename = positional[1];
-      if (!filename) throw new KynError('E_CLI', 'fmt yÃªu cáº§u <tá»‡p.kyn>. DÃ¹ng --help Ä‘á»ƒ xem cÃ¡ch cháº¡y.');
-      const text = fs.readFileSync(filename, 'utf8');
-      if (options.check) {
-        const issues = checkStyle(text);
-        if (issues.length) { process.stderr.write(issues.join('\n') + '\n'); return 1; }
-        process.stdout.write(t('cli.style_ok', filename) + '\n');
-        return 0;
-      }
-      const formatted = formatSource(text);
-      if (options.write || options.output) {
-        const dest = filename;
-        atomicWrite(dest, formatted);
-        process.stdout.write((formatted !== text ? t('cli.formatted', dest) : t('cli.unchanged', dest)) + '\n');
-      } else {
-        process.stdout.write(formatted);
-      }
-      return 0;
-    }
-    if (command === 'lint') {
-      const { checkStyle } = await import('./formatter.mjs');
-      const filename = positional[1];
-      if (!filename) throw new KynError('E_CLI', t('cli.missing_file'));
-      const text = fs.readFileSync(filename, 'utf8');
-      source = text;
-      const styleIssues = checkStyle(text);
-      const compiled = compile(text, filename);
-      const optStats = optimizeBytecode(compiled).stats;
-      if (options.json) {
-        process.stdout.write(JSON.stringify({ file: filename, ok: styleIssues.length === 0, styleIssues, optStats }, null, 2) + '\n');
-      } else if (styleIssues.length) {
-        process.stderr.write(styleIssues.join('\n') + '\n');
-      } else {
-        process.stdout.write(t('cli.lint_ok', filename) + '\n');
-      }
-      return styleIssues.length ? 1 : 0;
-    }
-    if (command === 'test') {
-      const { spawnSync } = await import('node:child_process');
-      const target = positional[1];
-      if (target && target.endsWith('.kyn')) {
-        const text = fs.readFileSync(target, 'utf8');
-        source = text;
-        createRuntime(options).run(text, { filename: target });
-        process.stdout.write(`PASS: ${target}\n`);
-        return 0;
-      }
-      const testArgs = target ? ['--test', target] : ['--test', 'engine/tests/*.test.mjs'];
-      const res = spawnSync(process.execPath, testArgs, { stdio: 'inherit', shell: process.platform === 'win32' });
-      return res.status ?? 1;
-    }
-    const commands = new Set(['run', 'check', 'compile', 'dis', 'tokens', 'ast', 'build', 'wasm']);
-    // 'fmt'/'doctor' Ä‘Ã£ xá»­ lÃ½ á»Ÿ trÃªn (dÃ¹ng positional[1] cho tá»‡p)
-    if (command === 'fmt' || command === 'doctor') return 1;
-    const action = commands.has(command) ? command : 'run';
-    const filename = options.command !== null ? '<command>' : commands.has(command) ? positional[1] : positional[0];
-    if (!filename) throw new KynError('E_CLI', t('cli.missing_file'));
-    if (options.command === null && positional.length > (commands.has(command) ? 2 : 1)) throw new KynError('E_CLI', t('cli.args_after_sep'));
-    if (options.command !== null && positional.length) throw new KynError('E_CLI', t('cli.combine_c_file'));
-    const isStdin = options.command === null && filename === '-';
-    const displayFilename = isStdin ? '<stdin>' : filename;
-    source = options.command !== null ? options.command : (isStdin ? fs.readFileSync(0, 'utf8') : fs.readFileSync(filename, 'utf8'));
-    if (action === 'build' || action === 'wasm') {
-      const target = (options.target || 'wasm').toLowerCase();
-      if (target !== 'wasm') throw new KynError('E_CLI', t('cli.unsupported_target', options.target));
-      const outPath = options.output || filename.replace(/\.kyn$/iu, '') + '.wasm';
-      const bytes = emitWasm(source, filename);
-      fs.writeFileSync(path.resolve(outPath), Buffer.from(bytes));
-      process.stdout.write(t('cli.built_wasm', outPath, bytes.length) + '\n');
-      return 0;
-    }
-    if (action === 'tokens' || action === 'ast') {
-      const result = action === 'tokens' ? lex(source, filename) : parse(source, filename);
-      process.stdout.write(JSON.stringify(result, (_key, value) => typeof value === 'bigint' ? value.toString() + 'n' : value, 2) + '\n');
-      return 0;
-    }
-    const compiled = options.command === null && !isStdin && path.extname(filename) === '.kbc' ? deserializeArtifact(source) : compile(source, displayFilename);
-    const code = options.optimize ? optimizeBytecode(compiled).code : compiled;
-    if (action === 'dis') { process.stdout.write(disassemble(code) + '\n'); return 0; }
-    if (action === 'compile' || options.output) {
-      if (!options.output) throw new KynError('E_CLI', t('cli.compile_needs_o'));
-      if (options.command === null && path.resolve(options.output) === path.resolve(filename)) throw new KynError('E_CLI', t('cli.no_overwrite_source'));
-      atomicWrite(options.output, serializeArtifact(code, source));
-      process.stdout.write(t('cli.wrote_bytecode', options.output) + '\n');
-      return 0;
-    }
-    if (action === 'check' || options.check) { process.stdout.write(t('cli.valid', filename) + '\n'); return 0; }
-    const rt = createRuntime({ ...options, autoPreempt: Boolean(options.preempt) });
-    rt.runBytecode(code, { __file__: displayFilename, argv: [displayFilename, ...options.programArgs] });
-    if (rt.vm.isSuspended) {
-      const snap = rt.vm.freeze({ includeChunks: options.includeChunks });
-      const serialized = snap.serialize();
-      if (options.freezeOut) {
-        atomicWrite(options.freezeOut, serialized);
-        process.stdout.write(JSON.stringify({ status: 'suspended', reason: snap.reason, snapshot: options.freezeOut, bytes: Buffer.byteLength(serialized) }) + '\n');
-      } else {
-        process.stdout.write(serialized + '\n');
-      }
-      return 2;
-    }
-    return 0;
-  } catch (error) {
-    process.stderr.write(formatDiagnostic(error, source) + '\n');
-    return 1;
-  }
-}
-
-if (process.argv[1] && typeof import.meta !== 'undefined' && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  main().then((code) => { process.exitCode = code; });
-}
+  const temp = path.join(path.dirname(target), `.¸‘íÁ…Ñ ¹‰…Í•¹…µ”¡Ñ…É•Ğ¥ô¸‘íÉ…¹‘½µUU% ¥ô¹ÑµÁ€¤ì(€ÑÉäì(€€€™Ì¹İÉ¥Ñ•¥±•Må¹Œ¡Ñ•µÀ°½¹Ñ•¹Ğ°ì•¹½‘¥¹œè€ÕÑ˜àœ°™±…œè€İàœô¤ì(€€€™Ì¹É•¹…µ•Må¹Œ¡Ñ•µÀ°Ñ…É•Ğ¤ì(€ô™¥¹…±±äì(€€€¥˜€¡™Ì¹•á¥ÍÑÍMå¹Œ¡Ñ•µÀ¤¤™Ì¹Õ¹±¥¹­Må¹Œ¡Ñ•µÀ¤ì(€ô)ô()™Õ¹Ñ¥½¸Á…ÉÍ•M…±•‘%¹Ğ¡É…Ü°…Éœ°µÕ±Ñ¥Á±¥•ÉÌ¤ì(€½¹ÍĞ´€ô€½x¡lÄ´åulÀ´åt¨¤¡m„µéµit¨¤½Ô¹•á•Œ¡MÑÉ¥¹œ¡É…Ü¤¹ÑÉ¥´ ¤¤ì(€¥˜€ …´¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹¥¹Ù…±¥‘}Á½Í¥Ñ¥Ù•}¥¹Ğœ°…Éœ¤¤ì(€½¹ÍĞ¹Õ´€ô9Õµ‰•È¡µlÅt¤ì(€½¹ÍĞÍÕ™™¥à€ôµlÉt¹Ñ½1½İ•É…Í” ¤ì(€½¹ÍĞµÕ±Ğ€ôÍÕ™™¥à€ôôô€œœ€ü€Ä€èµÕ±Ñ¥Á±¥•ÉÍmÍÕ™™¥átì(€¥˜€ …µÕ±Ğñğ€…9Õµ‰•È¹¥ÍM…™•%¹Ñ••È¡¹Õ´€¨µÕ±Ğ¤¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹¥¹Ù…±¥‘}Á½Í¥Ñ¥Ù•}¥¹Ğœ°…Éœ¤¤ì(€É•ÑÕÉ¸¹Õ´€¨µÕ±Ğì)ô()½¹ÍĞ1%}5}1%ML€ôì(€Èè€ÉÕ¸œ°(€Œè€½µÁ¥±”œ°(€˜è€™µĞœ°(€°è€±¥¹Ğœ°(€Ğè€Ñ•ÍĞœ°(€è€‘½Ñ½Èœ°(€ˆè€‰•¹ œ°(€¤è€¥¹¥Ğœ°(€Øè€Ù•ÉÍ¥½¸œ°)ôì()™Õ¹Ñ¥½¸…ÉÕµ•¹ÑÍ=˜¡…ÉØ¤ì(€½¹ÍĞ½ÁÑ¥½¹Ì€ôì¡•¬è™…±Í”°½ÁÑ¥µ¥é”è™…±Í”°Í…¹‘‰½àè™…±Í”°Á½±¥å¥±”è¹Õ±°°Á½±¥äè¹Õ±°°İ…Íµ=™™±½…è™…±Í”°ÑÉ…”è™…±Í”°ÑÉ…•1¥µ¥Ğè€ÄÀÀÀ°µ…á]…±±Q¥µ•5Ìè¹Õ±°°µ…áMÑ•ÁÌè€ÄÁ|ÀÀÁ|ÀÀÀ°µ…áÉ…µ•Ìè€ÈÔØ°µ…á5•µ½Éå	åÑ•Ìè€ÄÈà€¨€ÄÀÈĞ€¨€ÄÀÈĞ°Ñ…É•Ğè¹Õ±°°½ÕÑÁÕĞè¹Õ±°°½µµ…¹è¹Õ±°°©Í½¸è™…±Í”°İÉ¥Ñ”è™…±Í”°ÁÉ••µÁĞè™…±Í”°™É••é•=ÕĞè¹Õ±°°¥¹±Õ‘•¡Õ¹­Ìè™…±Í”°É•ÍÕµ•¥±”è¹Õ±°°É•ÍÕµ•Y…°è¹Õ±°°ÁÉ½É…µÉÌèmtôì(€½¹ÍĞÁ½Í¥Ñ¥½¹…°€ômtì(€™½È€¡±•Ğ¥¹‘•à€ô€Àì¥¹‘•à€ğ…ÉØ¹±•¹Ñ ì¥¹‘•à¬¬¤ì(€€€½¹ÍĞ…Éœ€ô…ÉÙm¥¹‘•átì(€€€¥˜€¡…Éœ€ôôô€œ´´œ¤ì½ÁÑ¥½¹Ì¹ÁÉ½É…µÉÌ€ô…ÉØ¹Í±¥”¡¥¹‘•à€¬€Ä¤ì‰É•…¬ìô(€€€¥˜€¡…Éœ€ôôô€œ´µ¡•¬œ¤ì½ÁÑ¥½¹Ì¹¡•¬€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µ½ÁĞœñğ…Éœ€ôôô€œµ<œ¤ì½ÁÑ¥½¹Ì¹½ÁÑ¥µ¥é”€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µÍ…¹‘‰½àœñğ…Éœ€ôôô€œµÌœ¤ì½ÁÑ¥½¹Ì¹Í…¹‘‰½à€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µİ…Í´µ©¥Ğœñğ…Éœ€ôôô€œµ\œ¤ì½ÁÑ¥½¹Ì¹İ…Íµ=™™±½…€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µÑÉ…”œñğ…Éœ€ôôô€œµPœ¤ì½ÁÑ¥½¹Ì¹ÑÉ…”€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µÁ½±¥äœñğ…Éœ€ôôô€œµÀœ¤ì(€€€€€½¹ÍĞ¹•áĞ€ô…ÉÙl¬­¥¹‘•átì(€€€€€¥˜€ …¹•áĞ¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°€5¥ÍÍ¥¹œÁ…Ñ …™Ñ•È€´µÁ½±¥äœ¤ì(€€€€€½ÁÑ¥½¹Ì¹Á½±¥å¥±”€ô¹•áĞì(€€€€€½ÁÑ¥½¹Ì¹Í…¹‘‰½à€ôÑÉÕ”ì(€€€€€½¹Ñ¥¹Õ”ì(€€€ô(€€€¥˜€¡…Éœ¹ÍÑ…ÉÑÍ]¥Ñ  œ´µÁ½±¥äôœ¤¤ì(€€€€€½ÁÑ¥½¹Ì¹Á½±¥å¥±”€ô…Éœ¹Í±¥” œ´µÁ½±¥äôœ¹±•¹Ñ ¤ì(€€€€€½ÁÑ¥½¹Ì¹Í…¹‘‰½à€ôÑÉÕ”ì(€€€€€½¹Ñ¥¹Õ”ì(€€€ô(€€€¥˜€¡…Éœ€ôôô€œ´µ©Í½¸œñğ…Éœ€ôôô€œµ¨œ¤ì½ÁÑ¥½¹Ì¹©Í½¸€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µİÉ¥Ñ”œñğ…Éœ€ôôô€œµÜœ¤ì½ÁÑ¥½¹Ì¹İÉ¥Ñ”€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µÁÉ••µÁĞœ¤ì½ÁÑ¥½¹Ì¹ÁÉ••µÁĞ€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µ¥¹±Õ‘”µ¡Õ¹­Ìœñğ…Éœ€ôôô€œ´µ™É••é”µ™Õ±°œ¤ì½ÁÑ¥½¹Ì¹¥¹±Õ‘•¡Õ¹­Ì€ôÑÉÕ”ì½¹Ñ¥¹Õ”ìô(€€€¥˜€¡…Éœ€ôôô€œ´µ™É••é”œñğ…Éœ€ôôô€œ´µÉ•ÍÕµ”œñğ…Éœ€ôôô€œ´µÉ•ÍÕµ”µÙ…°œ¤ì(€€€€€¥˜€¡¥¹‘•à€¬€Ä€øô…ÉØ¹±•¹Ñ ¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹µ¥ÍÍ¥¹}Ù…±Õ”œ°…Éœ¤¤ì(€€€€€½¹ÍĞØ€ô…ÉÙl¬­¥¹‘•átì(€€€€€¥˜€¡…Éœ€ôôô€œ´µ™É••é”œ¤½ÁÑ¥½¹Ì¹™É••é•=ÕĞ€ôØì(€€€€€•±Í”¥˜€¡…Éœ€ôôô€œ´µÉ•ÍÕµ”œ¤½ÁÑ¥½¹Ì¹É•ÍÕµ•¥±”€ôØì(€€€€€•±Í”½ÁÑ¥½¹Ì¹É•ÍÕµ•Y…°€ô)M=8¹Á…ÉÍ”¡Ø¤ì(€€€€€½¹Ñ¥¹Õ”ì(€€€ô(€€€¥˜€¡lœµŒœ°€œ´µ½µµ…¹œ°€œµ”œ°€œ´µ•Ù…°œ°€œµ¼œ°€œ´µ½ÕÑÁÕĞœ°€œ´µµ…àµÍÑ•ÁÌœ°€œ´µÍÑ•ÁÌœ°€œ´µµ…àµ™É…µ•Ìœ°€œ´µ™É…µ•Ìœ°€œ´µµ…àµµ•µ½Éäœ°€œ´µµ•´œ°€œ´µµ…àµİ…±°µÑ¥µ”œ°€œ´µÑ¥µ”œ°€œ´µÑ¥µ•½ÕĞœ°€œ´µÑ…É•Ğœ°€œ´µ±…¹œt¹¥¹±Õ‘•Ì¡…Éœ¤¤ì(€€€€€¥˜€¡¥¹‘•à€¬€Ä€øô…ÉØ¹±•¹Ñ ¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹µ¥ÍÍ¥¹}Ù…±Õ”œ°…Éœ¤¤ì(€€€€€½¹ÍĞÙ…±Õ”€ô…ÉÙl¬­¥¹‘•átì(€€€€€¥˜€¡…Éœ€ôôô€œµŒœñğ…Éœ€ôôô€œ´µ½µµ…¹œñğ…Éœ€ôôô€œµ”œñğ…Éœ€ôôô€œ´µ•Ù…°œ¤½ÁÑ¥½¹Ì¹½µµ…¹€ôÙ…±Õ”ì(€€€€€•±Í”¥˜€¡…Éœ€ôôô€œµ¼œñğ…Éœ€ôôô€œ´µ½ÕÑÁÕĞœ¤½ÁÑ¥½¹Ì¹½ÕÑÁÕĞ€ôÙ…±Õ”ì(€€€€€•±Í”¥˜€¡…Éœ€ôôô€œ´µÑ…É•Ğœ¤½ÁÑ¥½¹Ì¹Ñ…É•Ğ€ôÙ…±Õ”ì(€€€€€•±Í”¥˜€¡…Éœ€ôôô€œ´µ±…¹œœ¤ì(€€€€€€€¥˜€ …l•¸œ°€Ù¤t¹¥¹±Õ‘•Ì¡Ù…±Õ”¹Ñ½1½İ•É…Í” ¤¤¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹¥¹Ù…±¥‘}±…¹œœ°Ù…±Õ”¤¤ì(€€€€€€€Í•Ñ1½…±”¡Ù…±Õ”¹Ñ½1½İ•É…Í” ¤¤ì(€€€€€ô(€€€€€•±Í”¥˜€¡…Éœ€ôôô€œ´µµ…àµµ•µ½Éäœñğ…Éœ€ôôô€œ´µµ•´œ¤ì(€€€€€€€½ÁÑ¥½¹Ì¹µ…á5•µ½Éå	åÑ•Ì€ôÁ…ÉÍ•M…±•‘%¹Ğ¡Ù…±Õ”°…Éœ°ìˆè€Ä°¬è€ÄÀÈĞ°­ˆè€ÄÀÈĞ°´è€ÄÀÈĞ€¨€ÄÀÈĞ°µˆè€ÄÀÈĞ€¨€ÄÀÈĞ°œè€ÄÀÈĞ€¨¨€Ì°ˆè€ÄÀÈĞ€¨¨€Ìô¤ì(€€€€€ô(€€€€€•±Í”¥˜€¡…Éœ€ôôô€œ´µµ…àµİ…±°µÑ¥µ”œñğ…Éœ€ôôô€œ´µÑ¥µ”œñğ…Éœ€ôôô€œ´µÑ¥µ•½ÕĞœ¤ì(€€€€€€€½ÁÑ¥½¹Ì¹µ…á]…±±Q¥µ•5Ì€ôÁ…ÉÍ•M…±•‘%¹Ğ¡Ù…±Õ”°…Éœ°ìµÌè€Ä°Ìè€ÄÀÀÀ°Í•Œè€ÄÀÀÀô¤ì(€€€€€ô(€€€€€•±Í”¥˜€¡…Éœ€ôôô€œ´µµ…àµÍÑ•ÁÌœñğ…Éœ€ôôô€œ´µÍÑ•ÁÌœ¤ì(€€€€€€€½ÁÑ¥½¹Ì¹µ…áMÑ•ÁÌ€ôÁ…ÉÍ•M…±•‘%¹Ğ¡Ù…±Õ”°…Éœ°ì¬è€ÄÀÀÀ°´è€Å|ÀÀÁ|ÀÀÀô¤ì(€€€€€ô(€€€€€•±Í”ì(€€€€€€€½ÁÑ¥½¹Ì¹µ…áÉ…µ•Ì€ôÁ…ÉÍ•M…±•‘%¹Ğ¡Ù…±Õ”°…Éœ°ì¬è€ÄÀÀÀô¤ì(€€€€€ô(€€€€€½¹Ñ¥¹Õ”ì(€€€ô(€€€¥˜€¡…Éœ€„ôô€œ´œ€˜˜…Éœ¹±•¹Ñ €ø€À€˜˜…Éœ¹ÍÑ…ÉÑÍ]¥Ñ  œ´œ¤¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹Õ¹­¹½İ¹}½ÁÑ¥½¸œ°…Éœ¤¤ì(€€€Á½Í¥Ñ¥½¹…°¹ÁÕÍ ¡…Éœ¤ì(€ô(€¥˜€¡½ÁÑ¥½¹Ì¹Á½±¥å¥±”¤ì(€€€½ÁÑ¥½¹Ì¹Á½±¥ä€ô)M=8¹Á…ÉÍ”¡™Ì¹É•…‘¥±•Må¹Œ¡Á…Ñ ¹É•Í½±Ù”¡½ÁÑ¥½¹Ì¹Á½±¥å¥±”¤°€ÕÑ˜àœ¤¤ì(€ô(€É•ÑÕÉ¸ì½ÁÑ¥½¹Ì°Á½Í¥Ñ¥½¹…°ôì)ô((¼¼€´´´IA0¡•±Á•ÉÌè¡¥ÍÑ½Éä€¬½µÁ±•Ñ¥½¸€ Ä¸À¸À¤€´´´)™Õ¹Ñ¥½¸¡¥ÍÑ½ÉåA…Ñ  ¤ì(€½¹ÍĞ¡½µ”€ôÁÉ½•ÍÌ¹•¹Ø¹!=5ñğÁÉ½•ÍÌ¹•¹Ø¹UMIAI=%1ñğ½Ì¹¡½µ•‘¥È ¤ì(€É•ÑÕÉ¸Á…Ñ ¹©½¥¸¡¡½µ”°€œ¹­å¹}¡¥ÍÑ½Éäœ¤ì)ô)™Õ¹Ñ¥½¸±½…‘!¥ÍÑ½Éä ¤ì(€ÑÉäì(€€€É•ÑÕÉ¸™Ì¹É•…‘¥±•Må¹Œ¡¡¥ÍÑ½ÉåA…Ñ  ¤°€ÕÑ˜àœ¤¹ÍÁ±¥Ğ q¸œ¤¹™¥±Ñ•È¡	½½±•…¸¤¹Í±¥” ´ÔÀÀ¤ì(€ô…Ñ ìÉ•ÑÕÉ¸mtìô)ô)™Õ¹Ñ¥½¸Í…Ù•!¥ÍÑ½Éä¡±¥¹•Ì¤ì(€ÑÉäì(€€€™Ì¹İÉ¥Ñ•¥±•Må¹Œ¡¡¥ÍÑ½ÉåA…Ñ  ¤°l¸¸¹¹•ÜM•Ğ¡±¥¹•Ì¥t¹Í±¥” ´ÔÀÀ¤¹©½¥¸ q¸œ¤€¬€q¸œ°ì•¹½‘¥¹œè€ÕÑ˜àœô¤ì(€ô…Ñ ì€¼¨IA0­£Ñ¹œƒG†îŒ£†êıĞ‘¼¡¤¡¥ÍÑ½Éä€¨¼ô)ô)½¹ÍĞIA1}=5A1Q%=9L€ôl(€€¥˜œ°€•±¥˜œ°€•±Í”œ°€İ¡¥±”œ°€™½Èœ°€¥¸œ°€‘•˜œ°€É•ÑÕÉ¸œ°€±…ÍÌœ°(€€ÑÉäœ°€•á•ÁĞœ°€™¥¹…±±äœ°€É…¥Í”œ°€…ÍÍ•ÉĞœ°€¥µÁ½ÉĞœ°€™É½´œ°€…Ìœ°€İ¥Ñ œ°€‰É•…¬œ°(€€½¹Ñ¥¹Õ”œ°€Á…ÍÌœ°€…¹œ°€½Èœ°€¹½Ğœ°€¥Ìœ°€±½‰…°œ°€¹½¹±½…°œ°€‘•°œ°(€€½¹ÍĞœ°€‘•™•Èœ°€…Íå¹Œœ°€…İ…¥Ğœ°€å¥•±œ°€µ…Ñ œ°€…Í”œ°(€€ÁÉ¥¹Ğœ°€±•¸œ°€É…¹”œ°€¥¹Ğœ°€™±½…Ğœ°€ÍÑÈœ°€É•ÁÈœ°€‰½½°œ°€±¥ÍĞœ°€ÑÕÁ±”œ°(€€‘¥Ğœ°€Í•Ğœ°€ÍÕ´œ°€µ¥¸œ°€µ…àœ°€Í½ÉÑ•œ°€µ…Àœ°€™¥±Ñ•Èœ°€é¥Àœ°€•¹Õµ•É…Ñ”œ°€…¹äœ°€…±°œ°(€€ÑåÁ”œ°€¥Í¥¹ÍÑ…¹”œ°€…±±…‰±”œ°€‰¥¸œ°€¡•àœ°€½Ğœ°€¥œ°€¡…Í œ°€‘¥Èœ°€Í±¥”œ°€™½Éµ…Ğœ°(€€±½‰…±Ìœ°€±½…±Ìœ°€Ù…ÉÌœ°€¡•±Àœ°€ÍÕÍÁ•¹œ°€­•É¹•°œ°€İ…Í´œ°(€€ÑÉÕ”œ°€™…±Í”œ°€¹Õ±°œ°€QÉÕ”œ°€…±Í”œ°€9½¹”œ°)tì)™Õ¹Ñ¥½¸½µÁ±•Ñ•È¡±¥¹”°±½‰…±Ì¤ì(€½¹ÍĞİ½É€ôMÑÉ¥¹œ¡±¥¹”¤¹ÍÁ±¥Ğ ½q\¬½Ô¤¹…Ğ ´Ä¤ñğ€œœì(€½¹ÍĞÍ½Á•9…µ•Ì€ôl¸¸¸¡±½‰…±Ìü¹‰¥¹‘¥¹Ìü¹­•åÌü¸ ¤€üümt¥t¹™¥±Ñ•È ¡¸¤€ôøÑåÁ•½˜¸€ôôô€ÍÑÉ¥¹œœ€˜˜€…¸¹ÍÑ…ÉÑÍ]¥Ñ  qÔÀÀÀÀœ¤¤ì(€½¹ÍĞ…¹‘¥‘…Ñ•Ì€ôl¸¸¹¹•ÜM•Ğ¡l¸¸¹IA1}=5A1Q%=9L°€¸¸¹Í½Á•9…µ•Ít¥t¹™¥±Ñ•È ¡Œ¤€ôøŒ¹ÍÑ…ÉÑÍ]¥Ñ ¡İ½É¤¤ì(€É•ÑÕÉ¸m…¹‘¥‘…Ñ•Ì°İ½É‘tì)ô()…Íå¹Œ™Õ¹Ñ¥½¸É•Á°¡½ÁÑ¥½¹Ì¤ì(€½¹ÍĞÉÕ¹Ñ¥µ”€ôÉ•…Ñ•IÕ¹Ñ¥µ”¡½ÁÑ¥½¹Ì¤ì(€½¹ÍĞ±½‰…±Ì€ô¹•Ü¹Ù¥É½¹µ•¹Ğ ¤ì(€½¹ÍĞ¥¹Ñ•É…Ñ¥Ù”€ô	½½±•…¸¡ÁÉ½•ÍÌ¹ÍÑ‘¥¸¹¥ÍQQd€˜˜ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹¥ÍQQd¤ì(€½¹ÍĞ¡¥ÍÑ½Éä€ô±½…‘!¥ÍÑ½Éä ¤ì(€½¹ÍĞÑ•Éµ¥¹…°€ôÉ•…Ñ•%¹Ñ•É™…”¡ì(€€€¥¹ÁÕĞèÁÉ½•ÍÌ¹ÍÑ‘¥¸°½ÕÑÁÕĞèÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ°Ñ•Éµ¥¹…°è¥¹Ñ•É…Ñ¥Ù”°(€€€½µÁ±•Ñ•Èè¥¹Ñ•É…Ñ¥Ù”€ü€¡±¥¹”¤€ôø½µÁ±•Ñ•È¡±¥¹”°±½‰…±Ì¤€èÕ¹‘•™¥¹•°(€ô¤ì(€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡-å¸€‘íYIM%=9ôìŸÔ€é¡•±ÀƒG†îá•´³†î¹ °€éÅÕ¥ĞƒG†îÑ¡¿…Ğ°“É¹œÑË†îE¹œ¯†êıĞÑ£éŒ­£†îE¤³†î¹ ¹q¹€¤ì(€±•ĞÍ½ÕÉ”€ô€œœì(€½¹ÍĞÁÉ½µÁĞ€ô€ ¤€ôøì(€€€¥˜€¡¥¹Ñ•É…Ñ¥Ù”¤ìÑ•Éµ¥¹…°¹Í•ÑAÉ½µÁĞ¡Í½ÕÉ”€ü€œ¸¸¸€œ€è€œøøø€œ¤ìÑ•Éµ¥¹…°¹ÁÉ½µÁĞ ¤ìô(€ôì(€ÁÉ½µÁĞ ¤ì(€ÑÉäì(€€€™½È…İ…¥Ğ€¡½¹ÍĞ±¥¹”½˜Ñ•Éµ¥¹…°¤ì(€€€€€½¹ÍĞÑÉ¥µµ•€ô±¥¹”¹ÑÉ¥´ ¤ì(€€€€€¥˜€ …Í½ÕÉ”€˜˜lœéÅÕ¥Ğœ°€œéÑ¡¿…Ğœ°€œé•á¥Ğt¹¥¹±Õ‘•Ì¡ÑÉ¥µµ•¤¤‰É•…¬ì(€€€€€¥˜€ …Í½ÕÉ”€˜˜ÑÉ¥µµ•€ôôô€œé¡•±Àœ¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ” 3†î¹ IA0è€é¡•±Àğ€é±•…È€¡ãÍ„·¸£±¹ ¤ğ€é¥¹™¼€¡Á¡§©¸‹†ê¸¤ğ€éÅÕ¥Ğ€¡Ñ¡¿…Ğ¥q¸œ¤ì(€€€€€€€ÁÉ½µÁĞ ¤ì½¹Ñ¥¹Õ”ì(€€€€€ô(€€€€€¥˜€ …Í½ÕÉ”€˜˜ÑÉ¥µµ•€ôôô€œé±•…Èœ¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ” qÔÀÀÅ‰lÉ)qÔÀÀÅ‰m œ¤ì(€€€€€€€ÁÉ½µÁĞ ¤ì½¹Ñ¥¹Õ”ì(€€€€€ô(€€€€€¥˜€ …Í½ÕÉ”€˜˜ÑÉ¥µµ•€ôôô€œé¥¹™¼œ¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡-å¸€‘íYIM%=9ô€¡‰åÑ•½‘”Ø‘í	eQ=}YIM%=9ô°€‘íÁÉ½•ÍÌ¹Ù•ÉÍ¥½¹ô¥q¹€¤ì(€€€€€€€ÁÉ½µÁĞ ¤ì½¹Ñ¥¹Õ”ì(€€€€€ô(€€€€€¡¥ÍÑ½Éä¹ÁÕÍ ¡±¥¹”¤ì(€€€€€Í½ÕÉ”€¬ô€‘í±¥¹•õq¹€ì(€€€€€¥˜€ ¡±¥¹”¹ÑÉ¥µ¹ ¤¹•¹‘Í]¥Ñ  œèœ¤ñğ€½ylqÑt½Ô¹Ñ•ÍĞ¡±¥¹”¤¤€˜˜±¥¹”¹ÑÉ¥´ ¤¤ìÁÉ½µÁĞ ¤ì½¹Ñ¥¹Õ”ìô(€€€€€¥˜€ …ÑÉ¥µµ•€˜˜€…Í½ÕÉ”¹ÑÉ¥´ ¤¤ìÍ½ÕÉ”€ô€œœìÁÉ½µÁĞ ¤ì½¹Ñ¥¹Õ”ìô(€€€€€±•Ğ½‘”ì(€€€€€ÑÉäì½‘”€ô½µÁ¥±”¡Í½ÕÉ”°€œñÉ•Á°øœ¤ìô…Ñ €¡•ÉÉ½È¤ì(€€€€€€€¥˜€¡±¥¹”¹ÑÉ¥´ ¤€˜˜€¡•ÉÉ½È¹½‘”€ôôô€}%99Pœñğ€½£Á„¸«GÍ¹ñ•áÁ•Ñ•¸¨ üé%99Qñ9P¥ñ†ê¸¸¨ üé­£†îE¥ñÑ£†î•Ğ¤½¥Ô¹Ñ•ÍĞ¡•ÉÉ½È¹µ•ÍÍ…”¤¤¤ìÁÉ½µÁĞ ¤ì½¹Ñ¥¹Õ”ìô(€€€€€€€½¹ÍĞì­¹½İ¹9…µ•ÍÉ½µM½ÕÉ”ô€ô…İ…¥Ğ¥µÁ½ÉĞ œ¸½‘¥…¹½ÍÑ¥Ì¹µ©Ìœ¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘•ÉÈ¹İÉ¥Ñ”¡™½Éµ…Ñ¥…¹½ÍÑ¥Œ¡•ÉÉ½È°Í½ÕÉ”°ì­¹½İ¹9…µ•Ìè­¹½İ¹9…µ•ÍÉ½µM½ÕÉ”¡Í½ÕÉ”¤ô¤€¬€q¸œ¤ì(€€€€€€€Í½ÕÉ”€ô€œœì(€€€€€€€ÁÉ½µÁĞ ¤ì(€€€€€€€½¹Ñ¥¹Õ”ì(€€€€€ô(€€€€€ÑÉäì(€€€€€€€ÉÕ¹Ñ¥µ”¹ÉÕ¹	åÑ•½‘”¡½‘”°±½‰…±Ì¤ì(€€€€€ô…Ñ €¡•ÉÉ½È¤ì(€€€€€€€½¹ÍĞì­¹½İ¹9…µ•ÍÉ½µM½ÕÉ”ô€ô…İ…¥Ğ¥µÁ½ÉĞ œ¸½‘¥…¹½ÍÑ¥Ì¹µ©Ìœ¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘•ÉÈ¹İÉ¥Ñ”¡™½Éµ…Ñ¥…¹½ÍÑ¥Œ¡•ÉÉ½È°Í½ÕÉ”°ì­¹½İ¹9…µ•Ìè­¹½İ¹9…µ•ÍÉ½µM½ÕÉ”¡Í½ÕÉ”¤ô¤€¬€q¸œ¤ì(€€€€€ô(€€€€€Í½ÕÉ”€ô€œœì(€€€€€ÁÉ½µÁĞ ¤ì(€€€ô(€ô™¥¹…±±äì(€€€Ñ•Éµ¥¹…°¹±½Í” ¤ì(€€€¥˜€¡¡¥ÍÑ½Éä¹±•¹Ñ ¤Í…Ù•!¥ÍÑ½Éä¡¡¥ÍÑ½Éä¤ì(€ô(€É•ÑÕÉ¸€Àì)ô()™Õ¹Ñ¥½¸‰•¹¡µ…É¬¡©Í½¸¤ì(€½¹ÍĞÍ½ÕÉ”€ô€Ñ½Ñ…°€ô€Áq¹™½È¤¥¸É…¹” ÄÀÀÀÀ¤éq¸€€€Ñ½Ñ…°€¬ô¤€¨¥q¸œì(€½¹ÍĞ½‘”€ô½µÁ¥±”¡Í½ÕÉ”°€œñ‰•¹¡µ…É¬øœ¤ì(€½¹ÍĞÉÕ¹Ñ¥µ”€ôÉ•…Ñ•IÕ¹Ñ¥µ”¡ìÍÑ‘½ÕĞè€ ¤€ôøíôô¤ì(€™½È€¡±•Ğ½Õ¹Ğ€ô€Àì½Õ¹Ğ€ğ€Ìì½Õ¹Ğ¬¬¤ÉÕ¹Ñ¥µ”¹ÉÕ¹	åÑ•½‘”¡½‘”¤ì(€½¹ÍĞÑ¥µ•Ì€ômtì(€™½È€¡±•Ğ½Õ¹Ğ€ô€Àì½Õ¹Ğ€ğ€Üì½Õ¹Ğ¬¬¤ì(€€€½¹ÍĞÍÑ…ÉĞ€ôÁ•É™½Éµ…¹”¹¹½Ü ¤ì(€€€½¹ÍĞ•¹Ø€ôÉÕ¹Ñ¥µ”¹ÉÕ¹	åÑ•½‘”¡½‘”¤ì(€€€½¹ÍĞ•±…ÁÍ•€ôÁ•É™½Éµ…¹”¹¹½Ü ¤€´ÍÑ…ÉĞì(€€€¥˜€¡•¹Ø¹•Ğ Ñ½Ñ…°œ¤€„ôô€ÌÌÌÈàÌÌÌÔÀÀÁ¸¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }	9 œ°€/†êıĞÅ×†êŒ‰•¹¡µ…É¬Í…¤¸œ¤ì(€€€Ñ¥µ•Ì¹ÁÕÍ ¡•±…ÁÍ•¤ì(€ô(€½¹ÍĞ½É‘•É•€ôl¸¸¹Ñ¥µ•Ít¹Í½ÉĞ ¡„°ˆ¤€ôø„€´ˆ¤ì(€½¹ÍĞÉ•Á½ÉĞ€ôì(€€€•¹¥¹”èYIM%=8°¡½ÍĞèÁÉ½•ÍÌ¹Ù•ÉÍ¥½¸°Á±…Ñ™½É´èÁÉ½•ÍÌ¹Á±…Ñ™½É´°(€€€İ½É­±½…è€ÍÕ´¡¤©¤™½È¤¥¸É…¹” ÄÀÀÀÀ¤¤ì	¥%¹Ğ°€Ìİ…ÉµÕÁÌ°€ÜÍ…µÁ±•Ìœ°(€€€µ•‘¥…¹5Ìè½É‘•É•‘lÍt°µ¥¹5Ìè½É‘•É•‘lÁt°µ…á5Ìè½É‘•É•¹…Ğ ´Ä¤°Í…µÁ±•Í5ÌèÑ¥µ•Ì°(€€€¹½Ñ”è€ŸA¼É§©¹œY4-å¸ì­£Ñ¹œÁ£†ê¤‹†êÅ¹œ£†î¥¹œ¹¡…¹ £…¸AåÑ¡½¸°¹…Ñ¥Ù”=P¡¿†êİŒ)%P‰åÑ•½‘”¸œ°(€ôì(€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡©Í½¸€ü)M=8¹ÍÑÉ¥¹¥™ä¡É•Á½ÉĞ°¹Õ±°°€È¤€¬€q¸œ€è-å¸Y4€¼€‘íÁÉ½•ÍÌ¹Ù•ÉÍ¥½¹ôèÑÉÕ¹œÛ†î,€‘íÉ•Á½ÉĞ¹µ•‘¥…¹5Ì¹Ñ½¥á• Ì¥ôµÌìµ¥¸€‘íÉ•Á½ÉĞ¹µ¥¹5Ì¹Ñ½¥á• Ì¥ôìµ…à€‘íÉ•Á½ÉĞ¹µ…á5Ì¹Ñ½¥á• Ì¥õq¸‘íÉ•Á½ÉĞ¹¹½Ñ•õq¹€¤ì(€É•ÑÕÉ¸€Àì)ô()™Õ¹Ñ¥½¸‘½Ñ½È¡©Í½¸¤ì(€½¹ÍĞ¡•­Ì€ômtì(€½¹ÍĞ…‘€ô€¡¹…µ”°½¬°‘•Ñ…¥°¤€ôøì¡•­Ì¹ÁÕÍ ¡ì¹…µ”°½¬°‘•Ñ…¥°ô¤ìÉ•ÑÕÉ¸½¬ìôì(€…‘ ¹½‘”µÙ•ÉÍ¥½¸œ°9Õµ‰•È¡ÁÉ½•ÍÌ¹Ù•ÉÍ¥½¸¹Í±¥” Ä¤¹ÍÁ±¥Ğ œ¸œ¥lÁt¤€øô€Äà°ÁÉ½•ÍÌ¹Ù•ÉÍ¥½¸¤ì(€±•ĞÙ•ÉÍ¥½¹=¬€ô™…±Í”ì(€ÑÉäìÙ•ÉÍ¥½¹=¬€ôÑåÁ•½˜YIM%=8€ôôô€ÍÑÉ¥¹œœ€˜˜€½yq­p¹q­p¹q¬½Ô¹Ñ•ÍĞ¡YIM%=8¤ìô…Ñ ìÙ•ÉÍ¥½¹=¬€ô™…±Í”ìô(€…‘ •¹¥¹”µÙ•ÉÍ¥½¸œ°Ù•ÉÍ¥½¹=¬°YIM%=8¤ì(€±•Ğ½µÁ¥±•=¬€ô™…±Í”ì(€ÑÉäì(€€€½¹ÍĞ‘•µ¼€ô½µÁ¥±” ¥¸ ‰a¥¸£¼ˆ°€È€¨¨€ÄÀÀ¥q¸œ°€œñ‘½Ñ½Èøœ¤ì(€€€½¹ÍĞ…ÉÑ¥™…Ğ€ôÍ•É¥…±¥é•ÉÑ¥™…Ğ¡‘•µ¼°€¥¸ ‰a¥¸£¼ˆ°€È€¨¨€ÄÀÀ¥q¸œ¤ì(€€€½¹ÍĞ‰…¬€ô‘•Í•É¥…±¥é•ÉÑ¥™…Ğ¡…ÉÑ¥™…Ğ¤ì(€€€½µÁ¥±•=¬€ô‰…¬¹Ù•ÉÍ¥½¸€ôôô	eQ=}YIM%=8€˜˜‰…¬¹¥¹ÍÑÉÕÑ¥½¹Ì¹±•¹Ñ €ø€Àì(€ô…Ñ €¡•ÉÉ½È¤ì½µÁ¥±•=¬€ô™…±Í”ìô(€…‘ ½µÁ¥±”µ…ÉÑ¥™…ĞµÉ½Õ¹‘ÑÉ¥Àœ°½µÁ¥±•=¬°‰åÑ•½‘”Ø‘í	eQ=}YIM%=9õ€¤ì(€±•Ğ½ÁÑ=¬€ô™…±Í”ì(€ÑÉäì(€€€½¹ÍĞ™…ÍĞ€ô½ÁÑ¥µ¥é•	åÑ•½‘”¡½µÁ¥±” à€ô€ È€¬€Ì¤€¨€Ñq¸œ°€œñ‘½Ñ½Èµ½ÁĞøœ¤¤ì(€€€½ÁÑ=¬€ô™…ÍĞ¹ÍÑ…ÑÌ¹™½±‘•‘áÁÉ•ÍÍ¥½¹Ì€øô€Äì(€ô…Ñ ì½ÁÑ=¬€ô™…±Í”ìô(€…‘ ½ÁÑ¥µ¥é•Èµ™½±œ°½ÁÑ=¬°€=9MP™½±‘¥¹œœ¤ì(€±•ĞÉÕ¹=¬€ô™…±Í”ì(€ÑÉäì(€€€½¹ÍĞÉĞ€ôÉ•…Ñ•IÕ¹Ñ¥µ”¡ìÍÑ‘½ÕĞè€ ¤€ôøíôô¤ì(€€€½¹ÍĞ•¹Ø€ôÉĞ¹ÉÕ¸ Ñ½Ñ…°€ô€Áq¹™½È¤¥¸É…¹” ÄÀ¤éq¸€€€Ñ½Ñ…°€¬ô¥q¸œ¤ì(€€€ÉÕ¹=¬€ô•¹Ø¹•Ğ Ñ½Ñ…°œ¤€ôôô€ĞÕ¸ì(€ô…Ñ ìÉÕ¹=¬€ô™…±Í”ìô(€…‘ Ù´µÍµ½­”œ°ÉÕ¹=¬°€ÍÕ´É…¹” ÄÀ¤ôĞÔœ¤ì(€½¹ÍĞÁ…ÍÍ•€ô¡•­Ì¹™¥±Ñ•È ¡Œ¤€ôøŒ¹½¬¤¹±•¹Ñ ì(€½¹ÍĞÉ•Á½ÉĞ€ôì•¹¥¹”èYIM%=8°¡½ÍĞèÁÉ½•ÍÌ¹Ù•ÉÍ¥½¸°Á±…Ñ™½É´èÁÉ½•ÍÌ¹Á±…Ñ™½É´°¡•­Ì°Á…ÍÍ•°Ñ½Ñ…°è¡•­Ì¹±•¹Ñ °½¬èÁ…ÍÍ•€ôôô¡•­Ì¹±•¹Ñ ôì(€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡©Í½¸€ü)M=8¹ÍÑÉ¥¹¥™ä¡É•Á½ÉĞ°¹Õ±°°€È¤€¬€q¸œ€è¡•­Ì¹µ…À ¡Œ¤€ôø€‘íŒ¹½¬€ü€ŸŠrLœ€è€ŸŠr\ô€‘íŒ¹¹…µ•ôè€‘íŒ¹‘•Ñ…¥±õ€¤¹©½¥¸ q¸œ¤€¬q»A§†î´è€‘íÁ…ÍÍ•‘ô¼‘í¡•­Ì¹±•¹Ñ¡õq¹€¤ì(€É•ÑÕÉ¸É•Á½ÉĞ¹½¬€ü€À€è€Äì)ô()•áÁ½ÉĞ…Íå¹Œ™Õ¹Ñ¥½¸µ…¥¸¡…ÉØ€ôÁÉ½•ÍÌ¹…ÉØ¹Í±¥” È¤¤ì(€±•ĞÍ½ÕÉ”€ô€œœì(€ÑÉäì(€€€½¹ÍĞ±…¹%‘à€ô…ÉØ¹¥¹‘•á=˜ œ´µ±…¹œœ¤ì(€€€¥˜€¡±…¹%‘à€„ôô€´Ä€˜˜…ÉÙm±…¹%‘à€¬€Åt¤ì(€€€€€½¹ÍĞ±Ø€ô…ÉÙm±…¹%‘à€¬€Åt¹Ñ½1½İ•É…Í” ¤ì(€€€€€¥˜€¡±Ø€ôôô€•¸œñğ±Ø€ôôô€Ù¤œ¤Í•Ñ1½…±”¡±Ø¤ì(€€€ô(€€€¥˜€¡lœ´µ¡•±Àœ°€œµ œ°€¡•±Àœ°€ t¹¥¹±Õ‘•Ì¡…ÉÙlÁt¤ñğ€¡…ÉØ¹¥¹±Õ‘•Ì œ´µ¡•±Àœ¤€˜˜€……ÉØ¹Í½µ” ¡„¤€ôø„€ôôô€œµŒœñğ„€ôôô€œµ”œñğ„€ôôô€œ´µ•Ù…°œ¤¤¤ì(€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹¡•±Àœ°YIM%=8¤€¬€q¸œ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€½¹ÍĞ¡•±Á…‰±”€ô¹•ÜM•Ğ¡l™µĞœ°€±¥¹Ğœ°€Ñ•ÍĞœ°€‘½Ñ½Èœ°€‰•¹ œ°€¡•¬œ°€½µÁ¥±”œ°€İ…Í´œ°€‰Õ¥±œ°€¥¹¥Ğœ°€‘¥Ìœ°€Ñ½­•¹Ìœ°€…ÍĞœ°€ÉÕ¸œ°€É•Á°œ°€±ÍÀœ°€¥¹™¼œ°€Í¹…Àt¤ì(€€€¥˜€¡…ÉØ¹±•¹Ñ €øô€È€˜˜¡•±Á…‰±”¹¡…Ì¡…ÉÙlÁt¤€˜˜lœ´µ¡•±Àœ°€œµ œ°€¡•±Àt¹¥¹±Õ‘•Ì¡…ÉÙlÅt¤¤ìÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹¡•±Àœ°YIM%=8¤€¬€q¸œ¤ìÉ•ÑÕÉ¸€Àìô(€€€¥˜€¡…ÉØ¹±•¹Ñ €ôôô€Ä€˜˜lœ´µÙ•ÉÍ¥½¸œ°€œµXœ°€œµØœ°€Ù•ÉÍ¥½¸œ°€Øt¹¥¹±Õ‘•Ì¡…ÉÙlÁt¤¤ìÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡-å¸€‘íYIM%=9õq¹€¤ìÉ•ÑÕÉ¸€Àìô(€€€½¹ÍĞì½ÁÑ¥½¹Ì°Á½Í¥Ñ¥½¹…°ô€ô…ÉÕµ•¹ÑÍ=˜¡…ÉØ¤ì(€€€±•ĞÉ…İµ€ô½ÁÑ¥½¹Ì¹½µµ…¹€„ôô¹Õ±°€ü€ÉÕ¸œ€èÁ½Í¥Ñ¥½¹…±lÁt€üü€É•Á°œì(€€€¥˜€¡É…İµ€ôôô€ÌœñğÉ…İµ€ôôô€Íˆœ¤ì(€€€€€½ÁÑ¥½¹Ì¹Í…¹‘‰½à€ôÑÉÕ”ì(€€€€€É…İµ€ô€ÉÕ¸œì(€€€ô•±Í”¥˜€¡É…İµ€ôôô€Üœ¤ì(€€€€€½ÁÑ¥½¹Ì¹İ…Íµ=™™±½…€ôÑÉÕ”ì(€€€€€É…İµ€ô€ÉÕ¸œì(€€€ô(€€€½¹ÍĞ½µµ…¹€ô1%}5}1%MMmÉ…İµ‘t€üüÉ…İµì(€€€¥˜€¡½µµ…¹€ôôô€¥¹™¼œ¤ì(€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡ìÙ•ÉÍ¥½¸èYIM%=8°‰åÑ•½‘•Y•ÉÍ¥½¸è	eQ=}YIM%=8°¡½ÍĞèÁÉ½•ÍÌ¹Ù•ÉÍ¥½¸°…É¡¥Ñ•ÑÕÉ”è€1•á•ÈƒŠHMPƒŠHY•É¥™¥•	åÑ•½‘”ƒŠHQÉ…µÁ½±¥¹”½¹Ñ¥¹Õ…Ñ¥½¸Y4€ ¹­Í¹…À¤œ°É•ÅÕ¥É•ÍAåÑ¡½¸è™…±Í”°™•…ÑÕÉ•ÌèlAÉ½•ÍÌµ…Ìµ„µY…±Õ”€¹­Í¹…À™É••é”½™½É¬½É•ÍÕµ”œ°€¼µ½Á•É…Ñ¥Ù”€´µÁÉ••µÁĞÍÑ•ÀµÍ±¥”•á•ÕÑ¥½¸œ°€M!´ÈÔØ‰åÑ•½‘•!…Í Í¹…ÁÍ¡½ĞÕ…Éœ°€å±”µÍ…™”É•¹„%¡•…ÀÍ•É¥…±¥é•Èœ°€±…éä¥Ñ•É…Ñ½ÉÌ…¹¥Ñ•ÉÑ½½±Ìœ°€…Íå¹Œ½…İ…¥Ğ…¹•¹•É…Ñ½ÉÌ½å¥•±œ°€µ…Ñ ½…Í”Á…ÑÑ•É¸µ…Ñ¡¥¹œœ°€¥Í½±…Ñ•­•É¹•°½İ…Í´±•…˜½™™±½…œ°€½ÁÑ¥½¹…°€´µÍ…¹‘‰½à¥Í½±…Ñ¥½¸µ½‘”t°Í…¹‘‰½àè	½½±•…¸¡½ÁÑ¥½¹Ì¹Í…¹‘‰½à¤°Í…¹‘‰½á5½‘•MÕÁÁ½ÉÑ•èÑÉÕ”ô°¹Õ±°°€È¤€¬€q¸œ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡½µµ…¹€ôôô€¥¹¥Ğœ¤ì(€€€€€½¹ÍĞÑ…É•Ñ¥È€ôÁ…Ñ ¹É•Í½±Ù”¡Á½Í¥Ñ¥½¹…±lÅtñğ€œ¸œ¤ì(€€€€€™Ì¹µ­‘¥ÉMå¹Œ¡Ñ…É•Ñ¥È°ìÉ•ÕÉÍ¥Ù”èÑÉÕ”ô¤ì(€€€€€½¹ÍĞµ…¹¥™•ÍÑA…Ñ €ôÁ…Ñ ¹©½¥¸¡Ñ…É•Ñ¥È°€­å¸¹Ñ½µ°œ¤ì(€€€€€½¹ÍĞµ…¥¹A…Ñ €ôÁ…Ñ ¹©½¥¸¡Ñ…É•Ñ¥È°€µ…¥¸¹­å¸œ¤ì(€€€€€¥˜€¡™Ì¹•á¥ÍÑÍMå¹Œ¡µ…¹¥™•ÍÑA…Ñ ¤¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹¥¹¥Ñ}•á¥ÍÑÌœ°µ…¹¥™•ÍÑA…Ñ ¤¤ì(€€€€€½¹ÍĞÁ­9…µ”€ôÁ…Ñ ¹‰…Í•¹…µ”¡Ñ…É•Ñ¥È¤¹Ñ½1½İ•É…Í” ¤¹É•Á±…” ½my„µèÀ´å|µt½œ°€œ´œ¤ñğ€­å¸µ…ÁÀœì(€€€€€™Ì¹İÉ¥Ñ•¥±•Må¹Œ¡µ…¹¥™•ÍÑA…Ñ °mÁ…­…•uq¹¹…µ”€ô€ˆ‘íÁ­9…µ•ô‰q¹Ù•ÉÍ¥½¸€ô€ˆÀ¸Ä¸À‰q¹•¹ÑÉä€ô€‰µ…¥¸¹­å¸‰q¹q¹m‘•Á•¹‘•¹¥•Íuq¹€°€ÕÑ˜àœ¤ì(€€€€€¥˜€ …™Ì¹•á¥ÍÑÍMå¹Œ¡µ…¥¹A…Ñ ¤¤ì(€€€€€€€™Ì¹İÉ¥Ñ•¥±•Må¹Œ¡µ…¥¹A…Ñ °€‘•˜É••Ğ¡¹…µ”¤éq¸€€€ÁÉ¥¹Ğ ‰!•±±¼™É½´-å¸°ˆ°¹…µ”¥q¹q¹É••Ğ ‰]½É±ˆ¥q¸œ°€ÕÑ˜àœ¤ì(€€€€€ô(€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹¥¹¥Ñ}É•…Ñ•œ°Ñ…É•Ñ¥È¤€¬€q¸œ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡½µµ…¹€ôôô€Ù•ÉÍ¥½¸œ¤ìÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡½ÁÑ¥½¹Ì¹©Í½¸€ü)M=8¹ÍÑÉ¥¹¥™ä¡ì¹…µ”è€­å¸µ•¹¥¹”œ°Ù•ÉÍ¥½¸èYIM%=8ô¤€¬€q¸œ€è-å¸€‘íYIM%=9õq¹€¤ìÉ•ÑÕÉ¸€Àìô(€€€¥˜€¡½µµ…¹€ôôô€‰•¹ œ¤É•ÑÕÉ¸‰•¹¡µ…É¬¡½ÁÑ¥½¹Ì¹©Í½¸¤ì(€€€¥˜€¡½µµ…¹€ôôô€‘½Ñ½Èœ¤É•ÑÕÉ¸‘½Ñ½È¡½ÁÑ¥½¹Ì¹©Í½¸¤ì(€€€¥˜€¡½µµ…¹€ôôô€±ÍÀœ¤ì(€€€€€½¹ÍĞìÍÑ…ÉÑ1M@ô€ô…İ…¥Ğ¥µÁ½ÉĞ œ¸½±ÍÀ¹µ©Ìœ¤ì(€€€€€ÍÑ…ÉÑ1M@ ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡½µµ…¹€ôôô€É•Á°œ¤É•ÑÕÉ¸…İ…¥ĞÉ•Á°¡½ÁÑ¥½¹Ì¤ì(€€€¥˜€¡½µµ…¹€ôôô€Í¹…Àœ¤ì(€€€€€½¹ÍĞÍÕˆ€ôÁ½Í¥Ñ¥½¹…±lÅtì(€€€€€½¹ÍĞÍ¹…ÁA…Ñ €ôÁ½Í¥Ñ¥½¹…±lÉtì(€€€€€¥˜€ …ÍÕˆñğ€…l¥¹ÍÁ•Ğœ°€™½É¬t¹¥¹±Õ‘•Ì¡ÍÕˆ¤ñğ€…Í¹…ÁA…Ñ ¤ì(€€€€€€€Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°€UÍ…”è­å¸Í¹…À€ñ¥¹ÍÁ•Ññ™½É¬ø€ñ™¥±”¹­Í¹…Àølµ¼€ñ½ÕĞ¹­Í¹…Àùtl´µ©Í½¹tœ¤ì(€€€€€ô(€€€€€½¹ÍĞÉ…Ü€ô™Ì¹É•…‘¥±•Må¹Œ¡Í¹…ÁA…Ñ °€ÕÑ˜àœ¤ì(€€€€€½¹ÍĞÍ¹…À€ôM¹…ÁÍ¡½Ğ¹‘•Í•É¥…±¥é”¡É…Ü¤ì(€€€€€½¹ÍĞ‰åÑ•Ì€ô	Õ™™•È¹‰åÑ•1•¹Ñ ¡É…Ü°€ÕÑ˜àœ¤ì(€€€€€¥˜€¡ÍÕˆ€ôôô€¥¹ÍÁ•Ğœ¤ì(€€€€€€€½¹ÍĞ¥¹™¼€ôì(€€€€€€€€€™½Éµ…ĞèÍ¹…À¹™½Éµ…Ğ°(€€€€€€€€€Ù•ÉÍ¥½¸èÍ¹…À¹Ù•ÉÍ¥½¸°(€€€€€€€€€‰åÑ•½‘•Y•ÉÍ¥½¸èÍ¹…À¹‰åÑ•½‘•Y•ÉÍ¥½¸°(€€€€€€€€€‰åÑ•½‘•!…Í èÍ¹…À¹‰åÑ•½‘•!…Í °(€€€€€€€€€É•…Í½¸èÍ¹…À¹É•…Í½¸°(€€€€€€€€€ÍÕÍÁ•¹‘Y…±Õ”èÍ¹…À¹ÍÕÍÁ•¹‘Y…±Õ”°(€€€€€€€€€¥¹±Õ‘•¡Õ¹­ÌèÍ¹…À¹¥¹±Õ‘•¡Õ¹­Ì°(€€€€€€€€€™É…µ•½Õ¹ĞèÍ¹…À¹™É…µ•Ì¹±•¹Ñ °(€€€€€€€€€…É•¹…½Õ¹ĞèÍ¹…À¹…É•¹„¹±•¹Ñ °(€€€€€€€€€‰åÑ•Ì°(€€€€€€€€€ÍÑ…ÑÌèÍ¹…À¹ÍÑ…ÑÌ°(€€€€€€€ôì(€€€€€€€¥˜€¡½ÁÑ¥½¹Ì¹©Í½¸¤ì(€€€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡¥¹™¼°¹Õ±°°€È¤€¬€q¸œ¤ì(€€€€€€€ô•±Í”ì(€€€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ” (€€€€€€€€€€€M¹…ÁÍ¡½Ğè€‘íÍ¹…ÁA…Ñ¡ô€ ‘í‰åÑ•Íô‰åÑ•Ì¥q¹€€¬(€€€€€€€€€€€½Éµ…Ğè€‘í¥¹™¼¹™½Éµ…ÑôØ‘í¥¹™¼¹Ù•ÉÍ¥½¹ô€¡‰åÑ•½‘”Ø‘í¥¹™¼¹‰åÑ•½‘•Y•ÉÍ¥½¹ô¥q¹€€¬(€€€€€€€€€€€!…Í è€‘í¥¹™¼¹‰åÑ•½‘•!…Í¡õq¹€€¬(€€€€€€€€€€€I•…Í½¸è€‘í¥¹™¼¹É•…Í½¹ôğÉ…µ•Ìè€‘í¥¹™¼¹™É…µ•½Õ¹ÑôğÉ•¹„è€‘í¥¹™¼¹…É•¹…½Õ¹Ñôğ¡Õ¹­Ìè€‘í¥¹™¼¹¥¹±Õ‘•¡Õ¹­Ì€ü€ÍÑ…¹‘…±½¹”œ€è€Í±¥´õq¹€(€€€€€€€€€€¤ì(€€€€€€€ô(€€€€€€€É•ÑÕÉ¸€Àì(€€€€€ô(€€€€€½¹ÍĞ½ÕÑA…Ñ €ô½ÁÑ¥½¹Ì¹½ÕÑÁÕĞñğÁ½Í¥Ñ¥½¹…±lÍtì(€€€€€¥˜€ …½ÕÑA…Ñ ¤ì(€€€€€€€Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°€UÍ…”è­å¸Í¹…À™½É¬€ñ™¥±”¹­Í¹…Àø€µ¼€ñ‰É…¹ ¹­Í¹…Àøœ¤ì(€€€€€ô(€€€€€½¹ÍĞ™½É­•€ôÍ¹…À¹™½É¬ ¤ì(€€€€€½¹ÍĞÍ•É¥…±¥é•€ô™½É­•¹Í•É¥…±¥é” ¤ì(€€€€€…Ñ½µ¥]É¥Ñ”¡½ÕÑA…Ñ °Í•É¥…±¥é•¤ì(€€€€€½¹ÍĞ™½É­	åÑ•Ì€ô	Õ™™•È¹‰åÑ•1•¹Ñ ¡Í•É¥…±¥é•°€ÕÑ˜àœ¤ì(€€€€€¥˜€¡½ÁÑ¥½¹Ì¹©Í½¸¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡ìÍÑ…ÑÕÌè€™½É­•œ°Í½ÕÉ”èÍ¹…ÁA…Ñ °½ÕÑÁÕĞè½ÕÑA…Ñ °‰åÑ•Ìè™½É­	åÑ•Ìô¤€¬€q¸œ¤ì(€€€€€ô•±Í”ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡½É­•€‘íÍ¹…ÁA…Ñ¡ô€´ø€‘í½ÕÑA…Ñ¡ô€ ‘í™½É­	åÑ•Íô‰åÑ•Ì¥q¹€¤ì(€€€€€ô(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡½µµ…¹€ôôô€É•ÍÕµ”œñğ½ÁÑ¥½¹Ì¹É•ÍÕµ•¥±”¤ì(€€€€€½¹ÍĞÍ¹…ÁA…Ñ €ô½ÁÑ¥½¹Ì¹É•ÍÕµ•¥±”ñğÁ½Í¥Ñ¥½¹…±lÅtì(€€€€€¥˜€ …Í¹…ÁA…Ñ ¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°€É•ÍÕµ”É•ÅÕ¥É•Ì€ñ™¥±”¹­Í¹…ÀømÍ½ÕÉ”¹­å¹ñ‰åÑ•½‘”¹­‰tœ¤ì(€€€€€½¹ÍĞÍÉA…Ñ €ô½ÁÑ¥½¹Ì¹É•ÍÕµ•¥±”€üÁ½Í¥Ñ¥½¹…±lÁt€èÁ½Í¥Ñ¥½¹…±lÉtì(€€€€€±•Ğ¡Õ¹¬€ô¹Õ±°ì(€€€€€¥˜€¡ÍÉA…Ñ ¤ì(€€€€€€€½¹ÍĞÉ…İMÉŒ€ô™Ì¹É•…‘¥±•Må¹Œ¡ÍÉA…Ñ °€ÕÑ˜àœ¤ì(€€€€€€€½¹ÍĞ½µÁ¥±•€ôÁ…Ñ ¹•áÑ¹…µ”¡ÍÉA…Ñ ¤€ôôô€œ¹­‰Œœ€ü‘•Í•É¥…±¥é•ÉÑ¥™…Ğ¡É…İMÉŒ¤€è½µÁ¥±”¡É…İMÉŒ°ÍÉA…Ñ ¤ì(€€€€€€€¡Õ¹¬€ô½ÁÑ¥½¹Ì¹½ÁÑ¥µ¥é”€ü½ÁÑ¥µ¥é•	åÑ•½‘”¡½µÁ¥±•¤¹½‘”€è½µÁ¥±•ì(€€€€€ô(€€€€€½¹ÍĞÍ¹…ÁI…Ü€ô™Ì¹É•…‘¥±•Må¹Œ¡Í¹…ÁA…Ñ °€ÕÑ˜àœ¤ì(€€€€€½¹ÍĞÍ¹…À€ôM¹…ÁÍ¡½Ğ¹‘•Í•É¥…±¥é”¡Í¹…ÁI…Ü¤ì(€€€€€½¹ÍĞÉĞ€ôÉ•…Ñ•IÕ¹Ñ¥µ”¡½ÁÑ¥½¹Ì¤ì(€€€€€½¹ÍĞÉ•Ì€ôÉĞ¹Ù´¹É•ÍÕµ”¡Í¹…À°½ÁÑ¥½¹Ì¹É•ÍÕµ•Y…°°ì¡Õ¹¬°…ÕÑ½AÉ••µÁĞè½ÁÑ¥½¹Ì¹ÁÉ••µÁĞ°¥¹±Õ‘•¡Õ¹­Ìè½ÁÑ¥½¹Ì¹¥¹±Õ‘•¡Õ¹­Ìô¤ì(€€€€€¥˜€¡É•Ì¹ÍÑ…ÑÕÌ€ôôô€ÍÕÍÁ•¹‘•œ¤ì(€€€€€€€¥˜€¡½ÁÑ¥½¹Ì¹™É••é•=ÕĞ¤ì(€€€€€€€€€…Ñ½µ¥]É¥Ñ”¡½ÁÑ¥½¹Ì¹™É••é•=ÕĞ°É•Ì¹Í¹…ÁÍ¡½Ğ¹Í•É¥…±¥é” ¤¤ì(€€€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡ìÍÑ…ÑÕÌè€ÍÕÍÁ•¹‘•œ°É•…Í½¸èÉ•Ì¹É•…Í½¸°Í¹…ÁÍ¡½Ğè½ÁÑ¥½¹Ì¹™É••é•=ÕĞ°‰åÑ•Ìè	Õ™™•È¹‰åÑ•1•¹Ñ ¡É•Ì¹Í¹…ÁÍ¡½Ğ¹Í•É¥…±¥é” ¤¤ô¤€¬€q¸œ¤ì(€€€€€€€ô•±Í”ì(€€€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡É•Ì¹Í¹…ÁÍ¡½Ğ¹Í•É¥…±¥é” ¤€¬€q¸œ¤ì(€€€€€€€ô(€€€€€€€É•ÑÕÉ¸€Èì(€€€€€ô(€€€€€¥˜€¡½ÁÑ¥½¹Ì¹©Í½¸¤ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡ìÍÑ…ÑÕÌè€½µÁ±•Ñ•œô¤€¬€q¸œ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡½µµ…¹€ôôô€™µĞœ¤ì(€€€€€½¹ÍĞì™½Éµ…ÑM½ÕÉ”°¡•­MÑå±”ô€ô…İ…¥Ğ¥µÁ½ÉĞ œ¸½™½Éµ…ÑÑ•È¹µ©Ìœ¤ì(€€€€€½¹ÍĞ™¥±•¹…µ”€ôÁ½Í¥Ñ¥½¹…±lÅtì(€€€€€¥˜€ …™¥±•¹…µ”¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°€™µĞç©Ô†êÔ€ñÓ†îÀ¹­å¸ø¸å¹œ€´µ¡•±ÀƒG†îá•´… £†ê…ä¸œ¤ì(€€€€€½¹ÍĞÑ•áĞ€ô™Ì¹É•…‘¥±•Må¹Œ¡™¥±•¹…µ”°€ÕÑ˜àœ¤ì(€€€€€¥˜€¡½ÁÑ¥½¹Ì¹¡•¬¤ì(€€€€€€€½¹ÍĞ¥ÍÍÕ•Ì€ô¡•­MÑå±”¡Ñ•áĞ¤ì(€€€€€€€¥˜€¡¥ÍÍÕ•Ì¹±•¹Ñ ¤ìÁÉ½•ÍÌ¹ÍÑ‘•ÉÈ¹İÉ¥Ñ”¡¥ÍÍÕ•Ì¹©½¥¸ q¸œ¤€¬€q¸œ¤ìÉ•ÑÕÉ¸€Äìô(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹ÍÑå±•}½¬œ°™¥±•¹…µ”¤€¬€q¸œ¤ì(€€€€€€€É•ÑÕÉ¸€Àì(€€€€€ô(€€€€€½¹ÍĞ™½Éµ…ÑÑ•€ô™½Éµ…ÑM½ÕÉ”¡Ñ•áĞ¤ì(€€€€€¥˜€¡½ÁÑ¥½¹Ì¹İÉ¥Ñ”ñğ½ÁÑ¥½¹Ì¹½ÕÑÁÕĞ¤ì(€€€€€€€½¹ÍĞ‘•ÍĞ€ô™¥±•¹…µ”ì(€€€€€€€…Ñ½µ¥]É¥Ñ”¡‘•ÍĞ°™½Éµ…ÑÑ•¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ” ¡™½Éµ…ÑÑ•€„ôôÑ•áĞ€üĞ ±¤¹™½Éµ…ÑÑ•œ°‘•ÍĞ¤€èĞ ±¤¹Õ¹¡…¹•œ°‘•ÍĞ¤¤€¬€q¸œ¤ì(€€€€€ô•±Í”ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡™½Éµ…ÑÑ•¤ì(€€€€€ô(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡½µµ…¹€ôôô€±¥¹Ğœ¤ì(€€€€€½¹ÍĞì¡•­MÑå±”ô€ô…İ…¥Ğ¥µÁ½ÉĞ œ¸½™½Éµ…ÑÑ•È¹µ©Ìœ¤ì(€€€€€½¹ÍĞ™¥±•¹…µ”€ôÁ½Í¥Ñ¥½¹…±lÅtì(€€€€€¥˜€ …™¥±•¹…µ”¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹µ¥ÍÍ¥¹}™¥±”œ¤¤ì(€€€€€½¹ÍĞÑ•áĞ€ô™Ì¹É•…‘¥±•Må¹Œ¡™¥±•¹…µ”°€ÕÑ˜àœ¤ì(€€€€€Í½ÕÉ”€ôÑ•áĞì(€€€€€½¹ÍĞÍÑå±•%ÍÍÕ•Ì€ô¡•­MÑå±”¡Ñ•áĞ¤ì(€€€€€½¹ÍĞ½µÁ¥±•€ô½µÁ¥±”¡Ñ•áĞ°™¥±•¹…µ”¤ì(€€€€€½¹ÍĞ½ÁÑMÑ…ÑÌ€ô½ÁÑ¥µ¥é•	åÑ•½‘”¡½µÁ¥±•¤¹ÍÑ…ÑÌì(€€€€€¥˜€¡½ÁÑ¥½¹Ì¹©Í½¸¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡ì™¥±”è™¥±•¹…µ”°½¬èÍÑå±•%ÍÍÕ•Ì¹±•¹Ñ €ôôô€À°ÍÑå±•%ÍÍÕ•Ì°½ÁÑMÑ…ÑÌô°¹Õ±°°€È¤€¬€q¸œ¤ì(€€€€€ô•±Í”¥˜€¡ÍÑå±•%ÍÍÕ•Ì¹±•¹Ñ ¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡ÍÑå±•%ÍÍÕ•Ì¹©½¥¸ q¸œ¤€¬€q¸œ¤ì(€€€€€ô•±Í”ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹±¥¹Ñ}½¬œ°™¥±•¹…µ”¤€¬€q¸œ¤ì(€€€€€ô(€€€€€É•ÑÕÉ¸ÍÑå±•%ÍÍÕ•Ì¹±•¹Ñ €ü€Ä€è€Àì(€€€ô(€€€¥˜€¡½µµ…¹€ôôô€Ñ•ÍĞœ¤ì(€€€€€½¹ÍĞìÍÁ…İ¹Må¹Œô€ô…İ…¥Ğ¥µÁ½ÉĞ ¹½‘”é¡¥±‘}ÁÉ½•ÍÌœ¤ì(€€€€€½¹ÍĞÑ…É•Ğ€ôÁ½Í¥Ñ¥½¹…±lÅtì(€€€€€¥˜€¡Ñ…É•Ğ€˜˜Ñ…É•Ğ¹•¹‘Í]¥Ñ  œ¹­å¸œ¤¤ì(€€€€€€€½¹ÍĞÑ•áĞ€ô™Ì¹É•…‘¥±•Må¹Œ¡Ñ…É•Ğ°€ÕÑ˜àœ¤ì(€€€€€€€Í½ÕÉ”€ôÑ•áĞì(€€€€€€€É•…Ñ•IÕ¹Ñ¥µ”¡½ÁÑ¥½¹Ì¤¹ÉÕ¸¡Ñ•áĞ°ì™¥±•¹…µ”èÑ…É•Ğô¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡AMLè€‘íÑ…É•Ñõq¹€¤ì(€€€€€€€É•ÑÕÉ¸€Àì(€€€€€ô(€€€€€½¹ÍĞÑ•ÍÑÉÌ€ôÑ…É•Ğ€ülœ´µÑ•ÍĞœ°Ñ…É•Ñt€èlœ´µÑ•ÍĞœ°€•¹¥¹”½Ñ•ÍÑÌ¼¨¹Ñ•ÍĞ¹µ©Ìtì(€€€€€½¹ÍĞÉ•Ì€ôÍÁ…İ¹Må¹Œ¡ÁÉ½•ÍÌ¹•á•A…Ñ °Ñ•ÍÑÉÌ°ìÍÑ‘¥¼è€¥¹¡•É¥Ğœ°Í¡•±°èÁÉ½•ÍÌ¹Á±…Ñ™½É´€ôôô€İ¥¸ÌÈœô¤ì(€€€€€É•ÑÕÉ¸É•Ì¹ÍÑ…ÑÕÌ€üü€Äì(€€€ô(€€€½¹ÍĞ½µµ…¹‘Ì€ô¹•ÜM•Ğ¡lÉÕ¸œ°€¡•¬œ°€½µÁ¥±”œ°€‘¥Ìœ°€Ñ½­•¹Ìœ°€…ÍĞœ°€‰Õ¥±œ°€İ…Í´t¤ì(€€€€¼¼€™µĞœ¼‘½Ñ½ÈœƒGŒã†î´³ôƒ†î|ÑË©¸€¡“å¹œÁ½Í¥Ñ¥½¹…±lÅt¡¼Ó†îÀ¤(€€€¥˜€¡½µµ…¹€ôôô€™µĞœñğ½µµ…¹€ôôô€‘½Ñ½Èœ¤É•ÑÕÉ¸€Äì(€€€½¹ÍĞ…Ñ¥½¸€ô½µµ…¹‘Ì¹¡…Ì¡½µµ…¹¤€ü½µµ…¹€è€ÉÕ¸œì(€€€½¹ÍĞ™¥±•¹…µ”€ô½ÁÑ¥½¹Ì¹½µµ…¹€„ôô¹Õ±°€ü€œñ½µµ…¹øœ€è½µµ…¹‘Ì¹¡…Ì¡½µµ…¹¤€üÁ½Í¥Ñ¥½¹…±lÅt€èÁ½Í¥Ñ¥½¹…±lÁtì(€€€¥˜€ …™¥±•¹…µ”¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹µ¥ÍÍ¥¹}™¥±”œ¤¤ì(€€€¥˜€¡½ÁÑ¥½¹Ì¹½µµ…¹€ôôô¹Õ±°€˜˜Á½Í¥Ñ¥½¹…°¹±•¹Ñ €ø€¡½µµ…¹‘Ì¹¡…Ì¡½µµ…¹¤€ü€È€è€Ä¤¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹…ÉÍ}…™Ñ•É}Í•Àœ¤¤ì(€€€¥˜€¡½ÁÑ¥½¹Ì¹½µµ…¹€„ôô¹Õ±°€˜˜Á½Í¥Ñ¥½¹…°¹±•¹Ñ ¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹½µ‰¥¹•}}™¥±”œ¤¤ì(€€€½¹ÍĞ¥ÍMÑ‘¥¸€ô½ÁÑ¥½¹Ì¹½µµ…¹€ôôô¹Õ±°€˜˜™¥±•¹…µ”€ôôô€œ´œì(€€€½¹ÍĞ‘¥ÍÁ±…å¥±•¹…µ”€ô¥ÍMÑ‘¥¸€ü€œñÍÑ‘¥¸øœ€è™¥±•¹…µ”ì(€€€Í½ÕÉ”€ô½ÁÑ¥½¹Ì¹½µµ…¹€„ôô¹Õ±°€ü½ÁÑ¥½¹Ì¹½µµ…¹€è€¡¥ÍMÑ‘¥¸€ü™Ì¹É•…‘¥±•Må¹Œ À°€ÕÑ˜àœ¤€è™Ì¹É•…‘¥±•Må¹Œ¡™¥±•¹…µ”°€ÕÑ˜àœ¤¤ì(€€€¥˜€¡…Ñ¥½¸€ôôô€‰Õ¥±œñğ…Ñ¥½¸€ôôô€İ…Í´œ¤ì(€€€€€½¹ÍĞÑ…É•Ğ€ô€¡½ÁÑ¥½¹Ì¹Ñ…É•Ğñğ€İ…Í´œ¤¹Ñ½1½İ•É…Í” ¤ì(€€€€€¥˜€¡Ñ…É•Ğ€„ôô€İ…Í´œ¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹Õ¹ÍÕÁÁ½ÉÑ•‘}Ñ…É•Ğœ°½ÁÑ¥½¹Ì¹Ñ…É•Ğ¤¤ì(€€€€€½¹ÍĞ½ÕÑA…Ñ €ô½ÁÑ¥½¹Ì¹½ÕÑÁÕĞñğ™¥±•¹…µ”¹É•Á±…” ½p¹­å¸½¥Ô°€œœ¤€¬€œ¹İ…Í´œì(€€€€€½¹ÍĞ‰åÑ•Ì€ô•µ¥Ñ]…Í´¡Í½ÕÉ”°™¥±•¹…µ”¤ì(€€€€€™Ì¹İÉ¥Ñ•¥±•Må¹Œ¡Á…Ñ ¹É•Í½±Ù”¡½ÕÑA…Ñ ¤°	Õ™™•È¹™É½´¡‰åÑ•Ì¤¤ì(€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹‰Õ¥±Ñ}İ…Í´œ°½ÕÑA…Ñ °‰åÑ•Ì¹±•¹Ñ ¤€¬€q¸œ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡…Ñ¥½¸€ôôô€Ñ½­•¹Ìœñğ…Ñ¥½¸€ôôô€…ÍĞœ¤ì(€€€€€½¹ÍĞÉ•ÍÕ±Ğ€ô…Ñ¥½¸€ôôô€Ñ½­•¹Ìœ€ü±•à¡Í½ÕÉ”°™¥±•¹…µ”¤€èÁ…ÉÍ”¡Í½ÕÉ”°™¥±•¹…µ”¤ì(€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡É•ÍÕ±Ğ°€¡}­•ä°Ù…±Õ”¤€ôøÑåÁ•½˜Ù…±Õ”€ôôô€‰¥¥¹Ğœ€üÙ…±Õ”¹Ñ½MÑÉ¥¹œ ¤€¬€¸œ€èÙ…±Õ”°€È¤€¬€q¸œ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€½¹ÍĞ½µÁ¥±•€ô½ÁÑ¥½¹Ì¹½µµ…¹€ôôô¹Õ±°€˜˜€…¥ÍMÑ‘¥¸€˜˜Á…Ñ ¹•áÑ¹…µ”¡™¥±•¹…µ”¤€ôôô€œ¹­‰Œœ€ü‘•Í•É¥…±¥é•ÉÑ¥™…Ğ¡Í½ÕÉ”¤€è½µÁ¥±”¡Í½ÕÉ”°‘¥ÍÁ±…å¥±•¹…µ”¤ì(€€€½¹ÍĞ½‘”€ô½ÁÑ¥½¹Ì¹½ÁÑ¥µ¥é”€ü½ÁÑ¥µ¥é•	åÑ•½‘”¡½µÁ¥±•¤¹½‘”€è½µÁ¥±•ì(€€€¥˜€¡…Ñ¥½¸€ôôô€‘¥Ìœ¤ìÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡‘¥Í…ÍÍ•µ‰±”¡½‘”¤€¬€q¸œ¤ìÉ•ÑÕÉ¸€Àìô(€€€¥˜€¡½µµ…¹€ôôô€½µÁ¥±”œñğ½ÁÑ¥½¹Ì¹½ÕÑÁÕĞ¤ì(€€€€€¥˜€ …½ÁÑ¥½¹Ì¹½ÕÑÁÕĞ¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹½µÁ¥±•}¹••‘Í}¼œ¤¤ì(€€€€€¥˜€¡½ÁÑ¥½¹Ì¹½µµ…¹€ôôô¹Õ±°€˜˜Á…Ñ ¹É•Í½±Ù”¡½ÁÑ¥½¹Ì¹½ÕÑÁÕĞ¤€ôôôÁ…Ñ ¹É•Í½±Ù”¡™¥±•¹…µ”¤¤Ñ¡É½Ü¹•Ü-å¹ÉÉ½È }1$œ°Ğ ±¤¹¹½}½Ù•ÉİÉ¥Ñ•}Í½ÕÉ”œ¤¤ì(€€€€€…Ñ½µ¥]É¥Ñ”¡½ÁÑ¥½¹Ì¹½ÕÑÁÕĞ°Í•É¥…±¥é•ÉÑ¥™…Ğ¡½‘”°Í½ÕÉ”¤¤ì(€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹İÉ¥Ñ•}‰åÑ•½‘”œ°½ÁÑ¥½¹Ì¹½ÕÑÁÕĞ¤€¬€q¸œ¤ì(€€€€€É•ÑÕÉ¸€Àì(€€€ô(€€€¥˜€¡…Ñ¥½¸€ôôô€¡•¬œñğ½ÁÑ¥½¹Ì¹¡•¬¤ìÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Ğ ±¤¹Ù…±¥œ°™¥±•¹…µ”¤€¬€q¸œ¤ìÉ•ÑÕÉ¸€Àìô(€€€½¹ÍĞÉĞ€ôÉ•…Ñ•IÕ¹Ñ¥µ”¡ì€¸¸¹½ÁÑ¥½¹Ì°…ÕÑ½AÉ••µÁĞè	½½±•…¸¡½ÁÑ¥½¹Ì¹ÁÉ••µÁĞ¤ô¤ì(€€€ÉĞ¹ÉÕ¹	åÑ•½‘”¡½‘”°ì}}™¥±•}|è‘¥ÍÁ±…å¥±•¹…µ”°…ÉØèm‘¥ÍÁ±…å¥±•¹…µ”°€¸¸¹½ÁÑ¥½¹Ì¹ÁÉ½É…µÉÍtô¤ì(€€€¥˜€¡ÉĞ¹Ù´¹¥ÍMÕÍÁ•¹‘•¤ì(€€€€€½¹ÍĞÍ¹…À€ôÉĞ¹Ù´¹™É••é”¡ì¥¹±Õ‘•¡Õ¹­Ìè½ÁÑ¥½¹Ì¹¥¹±Õ‘•¡Õ¹­Ìô¤ì(€€€€€½¹ÍĞÍ•É¥…±¥é•€ôÍ¹…À¹Í•É¥…±¥é” ¤ì(€€€€€¥˜€¡½ÁÑ¥½¹Ì¹™É••é•=ÕĞ¤ì(€€€€€€€…Ñ½µ¥]É¥Ñ”¡½ÁÑ¥½¹Ì¹™É••é•=ÕĞ°Í•É¥…±¥é•¤ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡)M=8¹ÍÑÉ¥¹¥™ä¡ìÍÑ…ÑÕÌè€ÍÕÍÁ•¹‘•œ°É•…Í½¸èÍ¹…À¹É•…Í½¸°Í¹…ÁÍ¡½Ğè½ÁÑ¥½¹Ì¹™É••é•=ÕĞ°‰åÑ•Ìè	Õ™™•È¹‰åÑ•1•¹Ñ ¡Í•É¥…±¥é•¤ô¤€¬€q¸œ¤ì(€€€€€ô•±Í”ì(€€€€€€€ÁÉ½•ÍÌ¹ÍÑ‘½ÕĞ¹İÉ¥Ñ”¡Í•É¥…±¥é•€¬€q¸œ¤ì(€€€€€ô(€€€€€É•ÑÕÉ¸€Èì(€€€ô(€€€É•ÑÕÉ¸€Àì(€ô…Ñ €¡•ÉÉ½È¤ì(€€€ÁÉ½•ÍÌ¹ÍÑ‘•ÉÈ¹İÉ¥Ñ”¡™½Éµ…Ñ¥…¹½ÍÑ¥Œ¡•ÉÉ½È°Í½ÕÉ”¤€¬€q¸œ¤ì(€€€É•ÑÕÉ¸€Äì(€ô)ô()¥˜€¡ÁÉ½•ÍÌ¹…ÉÙlÅt€˜˜ÑåÁ•½˜¥µÁ½ÉĞ¹µ•Ñ„€„ôô€Õ¹‘•™¥¹•œ€˜˜¥µÁ½ÉĞ¹µ•Ñ„¹ÕÉ°€ôôôÁ…Ñ¡Q½¥±•UI0¡Á…Ñ ¹É•Í½±Ù”¡ÁÉ½•ÍÌ¹…ÉÙlÅt¤¤¹¡É•˜¤ì(€µ…¥¸ ¤¹Ñ¡•¸ ¡½‘”¤€ôøìÁÉ½•ÍÌ¹•á¥Ñ½‘”€ô½‘”ìô¤ì)ô(

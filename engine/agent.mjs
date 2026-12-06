@@ -130,20 +130,20 @@ export function createAgentBuiltins() {
   const askHuman = new NativeFunction('ask_human', (args, _kw, vm) => {
     const prompt = args.length > 0 ? toJsPlain(args[0]) : 'Approval required';
     const options = args.length > 1 ? toJsPlain(args[1]) : null;
-    vm.suspend({ __kynAgentOp: 'human_approval', prompt, options });
+    vm.suspend(toKynValue({ __kynAgentOp: 'human_approval', prompt, options }));
     return null;
   });
 
   const checkpoint = new NativeFunction('checkpoint', (args, _kw, vm) => {
     const label = args.length > 0 ? toJsPlain(args[0]) : null;
-    vm.suspend({ __kynAgentOp: 'checkpoint', label });
+    vm.suspend(toKynValue({ __kynAgentOp: 'checkpoint', label }));
     return null;
   });
 
   const durableCall = new NativeFunction('durable_call', (args, _kw, vm) => {
     const name = args.length > 0 ? String(toJsPlain(args[0])) : 'default';
     const payload = args.length > 1 ? toJsPlain(args[1]) : null;
-    vm.suspend({ __kynAgentOp: 'host_effect', name, payload });
+    vm.suspend(toKynValue({ __kynAgentOp: 'host_effect', name, payload }));
     return null;
   });
 
@@ -188,11 +188,11 @@ export class DurableAgentRunner {
 
   _createVm() {
     const agentBuiltins = createAgentBuiltins();
-    const builtins = createBuiltins(agentBuiltins);
+    const builtins = { ...createBuiltins({ stdout: this.stdout }), ...agentBuiltins };
     const vm = new VirtualMachine({
       builtins,
       stdout: this.stdout,
-      maxSteps: this.maxSteps,
+      maxSteps = this.maxSteps,
       maxFrames: this.maxFrames,
       maxMemoryBytes: this.maxMemoryBytes,
       sandbox: this.sandbox,
@@ -209,9 +209,9 @@ export class DurableAgentRunner {
     let result = initialResult;
 
     while (status === 'suspended' || vm.isSuspended) {
+      const rawVal = toJsPlain(vm._suspended?.value);
       const snap = vm.freeze({ includeChunks: this.includeChunks });
       const snapJson = snap.serialize();
-      const rawVal = snap.suspendValue;
       const op = rawVal && typeof rawVal === 'object' ? rawVal.__kynAgentOp : null;
 
       if (op === 'checkpoint') {
@@ -224,7 +224,7 @@ export class DurableAgentRunner {
           createdAt: new Date().toISOString(),
         };
         record.timeline.push(entry);
-        record.snapshotJson = snapJson;
+        record.snapshotJson = snapJson,
         record.status = 'running';
         this.store.save(runId, record);
 
@@ -279,7 +279,7 @@ export class DurableAgentRunner {
         createdAt: new Date().toISOString(),
       };
       record.timeline.push(entry);
-      record.snapshotJson = snapJson;
+      record.snapshotJson = snapJson,
       record.status = 'suspended';
       record.lastSuspend = toJsPlain(rawVal);
       this.store.save(runId, record);
@@ -294,7 +294,7 @@ export class DurableAgentRunner {
         payload: op === 'host_effect' ? rawVal.payload : toJsPlain(rawVal),
         snapshot: snap,
         bytes: entry.bytes,
-        timeline: record.timeline.map(({ stepIndex, kind: k, label, bytes, createdAt }) => ({ stepIndex, kind: k, label, bytes, createdAt })),
+        timeline: record.timeline.map(({ stepIndex, kind: k, label, bytes, createdAt }) => ({stepIndex, kind: k, label, bytes, createdAt })),
       };
     }
 
